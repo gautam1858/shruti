@@ -17,6 +17,20 @@ smallest P for which the contract holds: 3
   - Each check first confirms that its assumptions are satisfiable, so a contradictory invariant cannot prove anything.
 
 - **Counterexamples:** the prover re-runs every counterexample on the concrete ISS and prints the ISS's own pin trace, the violated obligation and the first mismatching cycle. A counterexample never depends on trusting the symbolic executor.
+- **Drawn as waveforms:** a refused program is shown as what the contract wants above what the program did, one column per P/8 cycles (`~` high, `_` low). Drawings of chosen broken programs are kept in `prove/tests/expect/` and compared by the tests.
+
+```
+ws2812.s, P = 16, word 0xA5
+broken: a bit is low for P, not 2P
+contract violated
+
+cycle 0, 2 cycles per column
+B1 want .__/~~~~~~~~~~~~~~~\_______________/~~~~~~~\____________________
+B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
+                                   ^ cycle 54: want 0, got 1
+```
+
+- **Several lines, longer words, samples:** a contract can cover more than one line (Wiegand, PS/2), words of up to 16 bits (DShot), and the cycles at which the program must read a line, with the bits returned in order (1-Wire). The format is described at the top of `prove/contract.py`.
 - **Obligations:** every contract requires LATE never set, and the executor also checks that T stays within 2^23 cycles of the counter, so unbounded time arithmetic matches the 24-bit hardware.
 - **Receivers and SPI:** `fw/uart_rx.contract.yaml` (kind `receiver`) proves the UART receiver against a symbolic 8N1 peer with edge jitter up to P/16, for P = 16..65,535, in about 0.4 s; it also holds from P = 9, and fails at P = 8, matching the ISS limit. `fw/spi_master.contract.yaml` (kind `spi_master`) proves the SPI master's timing and data in both directions against a slave that answers 1 or 2 cycles after each edge, for P = 5..65,535, in each of SPI modes 0-3 (the contract lists the modes; each is proved on the program assembled with its CPOL and CPHA), in 4 to 12 s per mode. MISO samples are left symbolic during execution and tied to a slave model built from the program's own CS and SCK events.
 - **Inputs and branches:** the executor forks on branches that depend on symbolic inputs (WAIT, JMP on a pin), keeps only paths whose condition is satisfiable, and can take input waveforms with symbolic edge times and levels. `run()` handles single-path programs; `paths()` returns every feasible path.
@@ -31,6 +45,6 @@ smallest P for which the contract holds: 3
   - What is proved: the START; SCL low and high phases of at least P, stretching included; SDA stable and correct while SCL is high; the ACK/NACK handling; the STOP; and the NACK flag.
   - Not yet proved: the bus-free time between two transactions (the ISS tests measure it).
 
-Still to come: the SPI slave, the I2C target, and the I2C bus-free time across transactions.
+Still to come: the SPI slave, both halves of the I2C target, the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
 
 Tests: `python -m pytest prove`.

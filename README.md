@@ -22,7 +22,7 @@ The RP2040's PIO is cycle-exact, but its timing is relative to its own instructi
 2. `IN pin @ T+d`: hardware samples the pin at a computed future time, so a mid-bit read is one instruction.
 3. Edge-latched snapshot: all 12 watchable pins are latched as they stood at the matched edge, so a slave reads data at the clock edge, not several cycles later.
 
-Two Event Machines, 16-bit instructions, 32 words each. Program sizes in words: UART transmit 12, UART receive 17, SPI master 19 (20 for multi-byte bursts), SPI slave 18 (15 with CPHA = 1), I2C master 19 for any mix of writes and reads with the host supplying the bus steps, or 32 for a write-only master that frames each transaction itself, I2C target 32 (writes only), and WS2812 LEDs 13.
+Two Event Machines, 16-bit instructions, 32 words each. Program sizes in words: UART transmit 12, UART receive 17, SPI master 19 (20 for multi-byte bursts), SPI slave 18 (15 with CPHA = 1), I2C master 19 for any mix of writes and reads with the host supplying the bus steps, or 32 for a write-only master that frames each transaction itself, I2C target 32 (writes; 23 more on the other engine for reads), and, written after the hardware was finished, WS2812 LEDs 13, DShot 17, Wiegand 15, PS/2 device 22 and 1-Wire 18 (`docs/after-the-rtl.md`).
 
 ## The Ear: identify, abstain, learn
 
@@ -36,7 +36,7 @@ Each host-configured rule monitor matches an edge on one pin, a guard over the 1
 
 ## Proved firmware
 
-Every protocol program is meant to ship with a machine-checked proof that it meets its timing contract; today UART transmit and receive, the SPI master, both I2C masters and the WS2812 driver do, and the SPI slave and I2C target are tested but not yet proved. `shruti prove` symbolically executes the ISS over the program with the data bytes and the bit period left symbolic and hands the arithmetic to Z3; a proof or a counterexample trace comes back in seconds, and `shruti load` will refuse an unproven program (planned; the CLI has `prove` and `train` today). The RTL is tied to the ISS by cycle-exact differential testing and by 27 SymbiYosys properties of the Event Machine; a bounded formal equivalence check against a transliteration of the ISS is planned. The aim is that firmware for a protocol the chip was not designed for is accepted or rejected by the prover, not by review. The WS2812 driver is the first such program: written after the RTL was finished, it is proved for any number of bytes and runs on the RTL. The idea goes back to proof-carrying code (Necula and Lee, 1996), with one difference: no proof travels with the firmware, the host runs the prover itself, so the prover is part of what has to be trusted.
+Every protocol program is meant to ship with a machine-checked proof that it meets its timing contract; today UART transmit and receive, the SPI master, both I2C masters, WS2812, DShot, Wiegand, the PS/2 device and the 1-Wire master do, and the SPI slave and I2C target are tested but not yet proved. `shruti prove` symbolically executes the ISS over the program with the data bytes and the bit period left symbolic and hands the arithmetic to Z3; a proof or a counterexample trace comes back in seconds, and `shruti load` will refuse an unproven program (planned; the CLI has `prove` and `train` today). The RTL is tied to the ISS by cycle-exact differential testing and by 27 SymbiYosys properties of the Event Machine; a bounded formal equivalence check against a transliteration of the ISS is planned. The aim is that firmware for a protocol the chip was not designed for is accepted or rejected by the prover, not by review. The WS2812 driver is the first such program: written after the RTL was finished, it is proved for any number of bytes and runs on the RTL. The idea goes back to proof-carrying code (Necula and Lee, 1996), with one difference: no proof travels with the firmware, the host runs the prover itself, so the prover is part of what has to be trusted.
 
 ## Stretch: 10 Mbit Ethernet
 
@@ -58,7 +58,7 @@ What runs on every push:
 - mutation tests of the RTL test suite and of the formal properties, counted apart from real bugs (`docs/verification-log.md`);
 - gate-level simulation of the routed netlist, and a signoff gate on post-route timing, DRC and antenna metrics.
 
-- firmware on the RTL against live bus models: an I2C target that stretches the clock, an SPI slave in every mode and a WS2812 input that checks the datasheet's limits (`test/test.py`).
+- firmware on the RTL against live bus models: an I2C target that stretches the clock, an SPI slave in every mode, a WS2812 input that checks the datasheet's limits (`test/test.py`), a DS18B20, a PS/2 host, a Wiegand and a DShot input and an I2C master reading registers (`test/test_protocols.py`).
 
 Planned: formal properties for edge capture (no edge lost while an EM waits) and the flight recorder, and an FPGA prototype (Tang Nano 20K) run against a USB-UART adapter, an SPI flash and an I2C sensor.
 
@@ -81,7 +81,8 @@ Every line names its evidence; the GitHub Actions in `.github/workflows` run all
 - **Assembler and disassembler** (`asm/`): round trip over all 65,536 words; conditional assembly and `-D` overrides, so one source builds every SPI mode.
 - **Firmware** (`fw/`), on Tiny Tapeout's recommended Pmod pinouts (either row): UART transmit and receive at every common baud rate from 300 to 3 Mbaud, SPI master and slave in each of modes 0-3, the master with one byte or any number of bytes per select, an I2C master at 100 and 400 kHz that writes, reads and issues repeated STARTs, an I2C target that receives writes (the host answers each ACK), and WS2812 LEDs in both of the part's datasheet timings, each tested on the ISS against a model of the peer device, with injected faults (`fw/tests`). Controller and target roles both exist for SPI and I2C, and two protocols run at once, one per EM and Pmod row (`test_two_protocols_at_once`).
 - **Firmware on the RTL with live peers:** register reads from an I2C target that stretches the clock, a flash ID read over SPI in all four modes, and a WS2812 frame within the datasheet's limits, with the host feeding the FIFOs over the chip's own SPI port (`test/test.py`).
-- **Proofs** (`prove/`, `python -m shruti prove`): UART transmit and WS2812 (any number of bytes), UART receive, SPI master (each of modes 0-3, single bytes and every grouping of bytes into selects), the write-only I2C master, and the read/write I2C master for any number of bus steps in any order (standard and fast builds), against their contracts, with counterexamples replayed on the ISS.
+- **Protocols written after the RTL was finished** (`docs/after-the-rtl.md`): WS2812, DShot, Wiegand, a PS/2 device, a 1-Wire master and reads from the I2C target, on the ISS and the RTL against device models. None has met a real device yet.
+- **Proofs** (`prove/`, `python -m shruti prove`): UART transmit, WS2812, DShot, Wiegand, the PS/2 device (while the PC leaves the clock alone) and the 1-Wire master (any number of frames), UART receive, SPI master (each of modes 0-3, single bytes and every grouping of bytes into selects), the write-only I2C master, and the read/write I2C master for any number of bus steps in any order (standard and fast builds), against their contracts, with counterexamples replayed on the ISS and drawn as waveforms.
 - **Ear training and evaluation** (`ear/`): the bit-exact reference, the protocol simulator, a trained model (94.4% test accuracy on simulated buses at the prescaler a host would pick, UART recall 83%; with per-class margins, confident on 58% of windows and right on 99.9% of those) and its evaluation in `ear/REPORT.md` (coverage by speed, foreign signals, held-out classes, float against integer; `ear/evaluate.py`).
 
 ### Planned
@@ -91,8 +92,7 @@ The spec's milestone dates for these have passed (`docs/architecture-spec.md`, "
 - FPGA bring-up on a Tang Nano 20K against a USB-UART adapter, an SPI flash and an I2C sensor. The bitstream builds (60% of LUTs, 70 MHz estimated, `fpga/README.md`); nothing has run on a board yet.
 - Formal properties for edge capture and the recorder; a bounded equivalence check of the Event Machine against an ISS transliteration.
 - Confident answers for CAN, which per-class margins do not give (a 20 kHz PWM looks more like CAN than CAN does), and for UART across its baud range: by training.
-- `shruti teach` and `shruti load` (which refuses unproven programs), proofs for the SPI slave and the I2C target, and more protocols the chip was not designed for (PS/2 first).
-- An I2C target that can be read as well as written: the write target fills 32 words, so reads need their own program.
+- `shruti teach` and `shruti load` (which refuses unproven programs), proofs for the SPI slave and the I2C target, and more protocols the chip was not designed for.
 - Low-speed USB and the Ethernet stretch: not started.
 
 ### Known limitations
@@ -114,7 +114,7 @@ On simulated buses with the shipped weights (`ear/REPORT.md`), each bus at the p
 | `iss/` | Cycle-accurate Python instruction-set simulator (golden model) |
 | `asm/` | Assembler and disassembler |
 | `prove/` | Protocol contracts and the Z3-based prover (`shruti prove`) |
-| `fw/` | Firmware library: UART, SPI, I2C and WS2812, with their contracts, peer models and host-side encoders |
+| `fw/` | Firmware library: UART, SPI, I2C, WS2812, DShot, Wiegand, PS/2 and 1-Wire, with their contracts, peer models and host-side encoders |
 | `ear/` | Feature-extractor reference model, training pipeline, weight export, evaluation |
 | `verify/` | Formal properties (SymbiYosys), planted-bug runs, the CI signoff gate |
 | `fpga/` | Tang Nano 20K build: bitstream from the same RTL with the open Gowin toolchain; not yet run on a board |
@@ -126,6 +126,7 @@ On simulated buses with the shipped weights (`ear/REPORT.md`), each bus at the p
 ```
 cd test && make                  # RTL simulation with Icarus Verilog + cocotb
 cd test && make GATES=yes        # gate-level simulation after the GDS action has run
+make judge PYTHON=python         # the main claims in one go: proofs, a refusal, protocol tests
 python -m pytest                 # ISS, assembler, firmware, prover, Ear, signoff gate
 cd verify && sby -f em.sby prove # formal properties (needs SymbiYosys); verify/README.md
 python -m ear.evaluate --write   # regenerate the Ear evaluation in ear/REPORT.md (about 20 min)

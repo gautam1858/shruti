@@ -1,0 +1,32 @@
+# Protocols written after the hardware was finished
+
+The Verilog in `src/` has not changed since commit 733f9ab. Everything on this page was written after that commit, as firmware only, so it shows what the finished chip can be taught rather than what it was designed for. To check: `git diff 733f9ab HEAD -- src/ isa/` prints nothing.
+
+| Protocol | Program | Words of 32 | Proved, for any number of frames | Device model that checks it | On the RTL |
+| --- | --- | --- | --- | --- | --- |
+| WS2812 LEDs | `ws2812.s` | 13, or 12 for original parts | P = 6..4,000 | LED holding every pulse to the datasheet of its generation | yes |
+| DShot motor commands | `dshot.s` | 17 | P = 16..8,000 | speed controller: pulse widths, bit time, checksum | yes, DShot600 at full speed |
+| Wiegand card reader | `wiegand.s` | 15 | P = 4..65,535 | door controller: pulse and gap limits, both parity bits | yes, time scaled |
+| PS/2 keyboard or mouse | `ps2_device.s` | 22 | P = 24..65,535, while the PC leaves the clock alone | PC: clock and data limits, and taking the clock at any moment | yes, time scaled |
+| 1-Wire master | `onewire.s` | 18, plus 19 for resets on the second engine | P = 30..65,535; resets P = 6..49,000 | DS18B20 thermometer at both ends of its own timing ranges | yes, time scaled |
+| I2C target that can be read | `i2c_target_read.s` beside `i2c_target.s` | 23 and 32, one engine each | not yet | I2C master reading registers after a repeated START | yes |
+
+"Time scaled" means that P and the device model's clock are both smaller by the same factor (10 for 1-Wire and PS/2, 125 for Wiegand), so the simulation ends in seconds; all ratios and limits are the real ones. Nothing here has run on a real device yet.
+
+The timing limits come from the WS2812B and DS18B20 datasheets. DShot has no published tolerance, so its model allows 5% of a bit time around the nominal widths. The Wiegand limits are those that card-reader documents quote from SIA AC-01, and the PS/2 limits are the commonly published ones; neither was checked against the original standard.
+
+## What they show about the instruction set
+
+- **`OUT pin, OSR @T+d` is most of a pulse-width protocol.** WS2812 and DShot differ only in the steps between three edges.
+- **`~OSR` makes a two-wire protocol cheap.** One data bit goes out on one line and its complement on the other, so Wiegand needs no branch per bit.
+- **Two engines can share a line by taking turns.** 1-Wire resets and I2C target reads both need more than 32 words, and each fits as a second program on the same pins.
+
+## What does not fit, and why
+
+| Protocol | Reason |
+| --- | --- |
+| Full-speed USB, 12 Mbit/s | 4.17 cycles per bit at 50 MHz. The UART receiver needs 9, and bit stuffing and CRC would come on top |
+| 10BASE-T Ethernet, 10 Mbit/s | 2.5 cycles per half bit: less than one instruction per edge once data is fetched. It needs a hardware serializer |
+| 1-Wire Search ROM | Each step reads two bits and then writes one that depends on them; `onewire.s` moves whole bytes. One device per bus, or a known ROM code |
+
+Not written: commands from the PC to a PS/2 device, DShot telemetry replies, SWD and infrared remotes.

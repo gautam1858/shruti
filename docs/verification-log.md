@@ -7,7 +7,7 @@ The submission's verification report is built from this log: every defect found,
 | Method | Spec / ISA | ISS | Firmware | RTL | Flow | Total |
 | --- | --- | --- | --- | --- | --- | --- |
 | ISA review against the spec (docs/isa-decisions.md) | 18 | | | | | 18 |
-| Firmware run on the ISS against peer models | 1 | | 4 | | | 5 |
+| Firmware run on the ISS against peer models | 1 | | 5 | | | 6 |
 | ISS self-checks (event-skipping vs every-cycle mode, logging) | | 3 | | | | 3 |
 | Prover (Z3) | | | 0 | | | 0 |
 | RTL vs ISS differential (cocotb) | | | | 0 | | 0 |
@@ -89,6 +89,9 @@ Spec (found while building the Ear)
 
 Firmware
 - The first WS2812 driver held a 0 high for 0.40 us, right for the original part's datasheet and outside the current one's (0.38 us at most). Found by reading both datasheets. No waveform meets both: a 1 is low for at most 0.55 us on the original part and at least 0.58 us on the current one. The program now has two builds, each with its own contract, and a test checks that each fails the other part's limits.
+
+- The first PS/2 device program set its data up for 25.04 us at the slowest clock, over the 25 us limit by two cycles. Found by the PC model in `fw/peers.py`. Data now changes 4 cycles later.
+- Two mistakes in drafts, corrected before any test and not counted: the PS/2 program treated a PC that takes the clock right after a byte, as most do, as a failed frame, so that key would have been sent twice; and the engine sending I2C read data drove a bit at the cycle the other engine released the line, which would have lost it.
 
 Prover (counted under Flow, as tooling)
 - The induction step started from reset defaults for the shift direction, X, Y and the pin modes, not from the values the program has at its loop head. It rejected the correct WS2812 driver, the first MSB-first program proved this way. UART transmit was unaffected: it shifts LSB first, the default. The step now starts from the state the base case reaches and must return to it.
@@ -234,5 +237,18 @@ Firmware and proofs added on 27 Dec, each bug planted alone in the program. "Bus
 | | Low time too short | caught | caught |
 | | Every bit sent as 1 | caught | not run |
 | | Next byte may start late (`ADDT 1, now`) | not run | caught |
+| `dshot.s` | LSB first; no gap after a frame | caught | caught |
+| | Next frame may start late (`ADDT 1, now`) | not run | caught |
+| | A 0 high for half a bit | caught | not run |
+| `wiegand.s` | LSB first; both lines the same way up; no gap between bits | caught | not run |
+| | One line a cycle late; gap 18P, not 19P; a pulse that never ends | not run | caught |
+| `ps2_device.s` | MSB first; short clock high | caught | not run |
+| | Data 55 cycles late; clock low 4 cycles short; no wait for a free clock | not run | caught |
+| | PC taking the clock: tested the wrong way round, not reported, data left low, rest of the frame sent | caught | not covered by the contract |
+| `onewire.s` | Bit order in | caught | caught |
+| | Bit order out; a 0 held 54 us; no recovery; line read a P late | caught | not run |
+| | A 0 held a P short; line read 9 cycles late | not run | caught |
+| `onewire.s`, RESET = 1 | Reset pulse too short; presence read too late | caught | caught |
+| `i2c_target_read.s` | Bits inverted, ACK clock not released, data under the other engine's release, NACK taken as ACK, clock not held, LSB first | all 6 caught | no contract yet |
 
-The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed.
+The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed. So did the five in `test/test_protocols.py`: LSB first (DShot), no gap (Wiegand), no report of a cut-off frame (PS/2), reversed input bits (1-Wire) and a clock not held (I2C reads).
