@@ -12,7 +12,7 @@ smallest P for which the contract holds: 3
 
 - **Any number of frames:** a contract can name a loop head and an invariant that holds there (`induction:` in `fw/uart_tx.contract.yaml`). The prover then checks two things.
   - **Base case:** from reset, the first frame is correct and the loop head is reached in a state satisfying the invariant.
-  - **Induction step:** from any state satisfying the invariant, one more byte gives a correct frame, leaves the previous stop bit alone, and returns to the loop head satisfying the invariant again.
+  - **Induction step:** from any state satisfying the invariant, with the shift directions, X, Y and pin modes the base case ended with, one more byte gives a correct frame, leaves the previous stop bit alone, and returns to the loop head satisfying the invariant again.
   - Together these cover every frame of an unbounded stream.
   - Each check first confirms that its assumptions are satisfiable, so a contradictory invariant cannot prove anything.
 
@@ -22,6 +22,9 @@ smallest P for which the contract holds: 3
 - **Inputs and branches:** the executor forks on branches that depend on symbolic inputs (WAIT, JMP on a pin), keeps only paths whose condition is satisfiable, and can take input waveforms with symbolic edge times and levels. `run()` handles single-path programs; `paths()` returns every feasible path.
 - **Trust:** `prove/tests` checks the symbolic executor against the ISS on the UART program and five broken variants with random concrete values.
 
+- **SPI bursts:** the same SPI contract with `burst: [0, 1]` also proves the BURST = 1 build, where the host sends each byte with the level CS takes after it. That level is symbolic too, so one proof covers every way of grouping bytes into selects. About 5 s per mode.
+- **I2C master, any transaction:** `fw/i2c_master_rw.contract.yaml` (kind `i2c_steps`) proves `i2c_master_rw.s` by induction over bus steps. One step, a clock or a START/STOP edge, starts from any state that satisfies the invariant and returns to one that does, against a target that sends any data and stretches the clock by up to 35 ms. So every sequence of writes, reads and repeated STARTs is covered, for P = 65..65,535 in both speed grades, in under a second each. `prove/i2c_steps.py` lists the invariant and what a step guarantees. The host's choice of steps is not checked: `fw.host.i2c_steps` builds legal transactions, and the bus tests check it.
+- **Builds:** a contract can carry `defines:`, so one program can have a contract per build (`ws2812.contract.yaml`, `ws2812_old.contract.yaml`; pass the second with `--contract`).
 - **I2C master:** `fw/i2c_master.contract.yaml` (kind `i2c_master`) proves one write transaction, START to STOP, against a symbolic slave. The slave ACKs or NACKs each byte, may stretch the clock after every ACK, and answers 1 or 2 cycles after each edge. It covers P = 65..2,000 for each speed grade the contract lists: SCL high (and the START hold) at least P in the standard build and at least P/2 in the fast build (`FAST = 1`), each in about 30 s.
   - Both lines are open-drain. Each pad is the wired-AND of the program's own drives and the slave, and is rebuilt from the program's events whenever the program reads the line.
   - A WAIT considers only the 6 most recent drive edges, and proves as an obligation that every older edge was already visible when the WAIT began.

@@ -14,7 +14,8 @@ The submission's verification report is built from this log: every defect found,
 | Ear RTL vs the Python reference (cocotb) | 1 | | | 1 | | 2 |
 | Watch reference, its own unit tests (before the RTL) | 1 | | | | | 1 |
 | Watch RTL vs the Python reference (cocotb) | | | | 0 | | 0 |
-| Building and measuring (synthesis, timing, datasheets) | 4 | | | 1 | | 5 |
+| Building and measuring (synthesis, timing, datasheets) | 4 | | 1 | 1 | | 6 |
+| Proving new firmware (WS2812, SPI bursts), 27 Dec | | | | | 2 | 2 |
 | Gate-level simulation (CI, and locally on the Yosys netlist) | | | | 1 | 1 | 2 |
 | Formal properties of the Event Machine (SymbiYosys, 8 Oct) | | | | 0 | | 0 |
 | Audit of README, spec and datasheet claims against the evidence (5-8 Oct) | 10 | | | | | 10 |
@@ -85,6 +86,13 @@ Ear RTL (found by gate-level simulation of the Yosys netlist, before any push)
 
 Spec (found while building the Ear)
 - ear/SPEC.md said one serial divider, 6 cycles per pin, fits in the 648-cycle inference. It does not: the canonical sort needs every fraction before the first multiply. The RTL uses four dividers in parallel, and ear/SPEC.md now says so.
+
+Firmware
+- The first WS2812 driver held a 0 high for 0.40 us, right for the original part's datasheet and outside the current one's (0.38 us at most). Found by reading both datasheets. No waveform meets both: a 1 is low for at most 0.55 us on the original part and at least 0.58 us on the current one. The program now has two builds, each with its own contract, and a test checks that each fails the other part's limits.
+
+Prover (counted under Flow, as tooling)
+- The induction step started from reset defaults for the shift direction, X, Y and the pin modes, not from the values the program has at its loop head. It rejected the correct WS2812 driver, the first MSB-first program proved this way. UART transmit was unaffected: it shifts LSB first, the default. The step now starts from the state the base case reaches and must return to it.
+- The ISS replay of an SPI counterexample did not measure the gap between bytes, so it reported a program that broke only that rule as correct. It now checks every SCK and CS gap. The contract's rule was also too strict for bursts: it asked for the gap even when CS stays low and nothing is visible on the pins.
 
 Flow
 - The CMOS5L template's gate-level Makefile leaves out `sg13cmos5l_udp.v`, where the PDK keeps the flip-flop primitives, so every gate-level test failed to elaborate. Fixed in test/Makefile. The upstream template has the same omission.
@@ -208,3 +216,23 @@ Watch (src/shruti_watch.v, Phase C), each bug planted alone against the Watch te
 | Hit counter wraps * | rules by hand (300 matches) |
 | Triggers again after the first trigger | random co-simulation |
 
+Firmware and proofs added on 27 Dec, each bug planted alone in the program. "Bus tests" are the ISS runs against the peer models (`fw/tests`), "proof" is the contract (`prove/tests`).
+
+| Program | Planted bug | Bus tests | Proof |
+| --- | --- | --- | --- |
+| `i2c_master_rw.s` | No wait for a stretched clock | caught | caught |
+| | LSB first | caught | caught |
+| | SCL released early | caught | caught |
+| | SDA changes in the same cycle as SCL falls | not caught: a target cannot see it, I2C allows a hold time of 0 | caught |
+| | SCL high for half the time | not run | caught |
+| | Sample taken after the high phase | not run | caught |
+| | Host timing ignored (no `ADDT 3, now`) | not run | caught |
+| | SDA driven high, not open-drain | not run | caught |
+| | SCL falls for a START | not run | caught |
+| `spi_master.s`, BURST = 1 | CS always released, CS never released, CS bit sent as data, stale CS bit, next byte too early | not run | all 5 caught |
+| `ws2812.s` | LSB first | caught | caught |
+| | Low time too short | caught | caught |
+| | Every bit sent as 1 | caught | not run |
+| | Next byte may start late (`ADDT 1, now`) | not run | caught |
+
+The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed.

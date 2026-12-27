@@ -18,12 +18,12 @@ Every stated requirement in the [Jane Street brief](https://blog.janestreet.com/
 | --- | --- |
 | Tiny CPU with an ISA for reading pins, writing pins, counting cycles, exact timing | Two Event Machines (EMs); every instruction is anchored to a captured edge timestamp, so timing is set by hardware, not by instruction latency |
 | Reprogrammable for new protocols after fabrication | EM firmware is host-loaded (32 x 16-bit words per EM); the Ear's weights are host-loaded too, so the identifier is retrainable after tapeout |
-| UART, SPI, I2C first | Firmware library with cocotb tests against bus models; FPGA-proven against a USB-UART adapter, SPI flash and an I2C sensor. Status, 8 Oct 2026: the firmware is tested on the ISS against peer-device models and UART transmit runs on the RTL in cocotb; no FPGA build exists yet (planned for 6 Dec) |
+| UART, SPI, I2C first | Firmware library with cocotb tests against bus models; FPGA-proven against a USB-UART adapter, SPI flash and an I2C sensor. Status, 27 Dec 2026: the firmware is tested on the ISS against peer-device models, and UART transmit, SPI bursts and I2C register reads run on the RTL in cocotb, the last two against live bus models; the FPGA bitstream builds but has not run on a board |
 | Stretch: low-speed USB | 1.5 Mbit/s = 33 core cycles per bit at 50 MHz; NRZI and bit-stuffing in firmware, CRC5/CRC16 in a small shared hardware unit (optional, ~150 cells) |
 | Stretch: 10 Mbit Ethernet | Transmit through a ~150-cell hardware Manchester serializer fed from the OSR, host supplying preamble and CRC32; receive is a further stretch on DDR edge capture; bit periods must be whole cycles, so a 40 or 60 MHz core clock (section 11) |
 | JTAG, SWD, PS/2, CAN | Firmware, after the core three; CAN needs an external transceiver and a wait-with-timeout for arbitration |
 | Test RTL on an FPGA before the ASIC flow | Tang Nano 20K prototype from week 6; same RTL, same firmware. Status, 8 Oct 2026: not started |
-| Novel design and verification methodology | Proof-carrying firmware, every protocol program proven against its contract before it can be loaded (section 10); golden-model differential testing, formal proofs on the scheduler, and a bit-exact formal equivalence proof of the on-die classifier (section 9). Status, 10 Oct 2026: four programs carry proofs (the SPI slave and the I2C target do not yet) and `shruti load` is not built; the Event Machine's scheduler, FIFO, PC and HALT properties are proved (verify/README.md); the classifier proof is planned for 13 Dec |
+| Novel design and verification methodology | Proved firmware, every protocol program proven against its contract before it can be loaded (section 10); golden-model differential testing, formal proofs on the scheduler, and a bit-exact formal equivalence proof of the on-die classifier (section 9). Status, 27 Dec 2026: six programs carry proofs (the SPI slave and the I2C target do not yet) and `shruti load` is not built; the Event Machine's scheduler, FIFO, PC and HALT properties and the classifier's arithmetic are proved (verify/README.md) |
 | IHP 130nm CMOS5L, Tiny Tapeout template, 8x4 tiles (confirmed by the organisers in November 2026; designed at 6x4 until then) | Budget in section 8 targets 60% utilisation; the area 8x4 adds goes to a third EM, 64-word program memory or full-size Watch, decided on the first 8x4 run |
 | Open source | Apache-2.0 for RTL, firmware, models and the training pipeline; public repo from day one |
 | Teams recommended | Planned as two roles (microarchitecture + physical design; ISA, toolchain, Ear, verification and write-up); decided 23 Sep 2026 to proceed solo, with the no-partner fallback in section 14 |
@@ -231,7 +231,7 @@ Status, Nov 2026:
 
 Traceability: each ISA line maps to an ISS routine, a formal property and a test in a matrix in the repo, and GitHub Actions runs the whole stack on every push, alongside the Tiny Tapeout GDS action. The RTL language is decided in section 12; either way the ISS is the single source of truth and the prover in section 10 sits on top of it.
 
-## Proof-carrying firmware
+## Proved firmware
 
 Every program in the firmware library ships with a machine-checked proof that it meets its protocol contract, produced by `shruti prove` in seconds, and `shruti load` refuses an unproven program unless forced (Status, 10 Oct 2026: four programs carry proofs: UART transmit and receive, SPI master in modes 0-3 and I2C master in both speed builds; the SPI slave and the I2C target are tested but not proved; `shruti load` is not built, so nothing enforces the refusal yet). Nobody proves PIO programs; Shruti's are small enough to prove, and that is the methodology claim the write-up leads with. Silicon cost: zero.
 

@@ -1,6 +1,6 @@
 # verify: formal properties and the signoff gate
 
-What exists today (8 Oct 2026):
+What exists today:
 
 - `em.sby`: SymbiYosys setups for the Event Machine's properties, which sit in the `ifdef FORMAL` block at the end of `src/shruti_em.v`.
 - `ear.sby` and `ear_formal.v`: the classifier proof, the Ear's multiply-accumulate, requantisation, argmax and decision units against their specification for every input (below).
