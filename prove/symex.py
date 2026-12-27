@@ -87,6 +87,22 @@ class Wave:
         return list(self.times)
 
 
+class Edges(Wave):
+    """A waveform whose edges come one after another under the caller's assumptions, which the
+    caller must check (in_order). The level at an edge, or one cycle before it, is then known."""
+
+    def level_at(self, t) -> z3.BoolRef:
+        for i, tt in enumerate(self.times):
+            if t.eq(tt):
+                return self.levels[i]
+            if t.eq(tt - 1):
+                return self.levels[i - 1] if i else self.initial
+        return super().level_at(t)
+
+    def in_order(self) -> z3.BoolRef:
+        return z3.And(*[a < b for a, b in zip(self.times, self.times[1:])])
+
+
 @dataclass
 class AndSignal:
     """Wired-AND of two signals (an open-drain line driven by two devices)."""
@@ -162,7 +178,7 @@ class SymExec:
                  cfg: Optional[Dict[str, int]] = None, max_steps: int = 4000,
                  inputs: Optional[Dict[int, Wave]] = None, deferred: Sequence[int] = (),
                  latency: int = 2, init: Optional[dict] = None,
-                 stop_at: Optional[Tuple[int, int]] = None):
+                 stop_at: Optional[Tuple[int, int]] = None, cuts: Sequence[int] = ()):
         self.words = list(program) + [0] * (ISA.program_words - len(program))
         self.P = P
         self.tx = list(tx)
@@ -171,6 +187,7 @@ class SymExec:
         self.deferred_pins = set(deferred)
         self.L = latency
         self.stop_at = stop_at                 # (pc, visit number): stop on that visit
+        self.cuts = set(cuts)                  # stop at any of these, the start not counted
         base_cfg = {"OUT_MSB": 0, "OUT_N": 7, "IN_MSB": 0, "IN_N": 7, "AUTOPULL": 0,
                     "AUTOPUSH": 0, **(cfg or {})}
         s = _State(pc=0, now=z3.IntVal(0), T=z3.IntVal(0), cfg=base_cfg,
@@ -290,6 +307,8 @@ class SymExec:
             s.visits[s.pc] = s.visits.get(s.pc, 0) + 1
             if (s.pc, s.visits[s.pc]) == self.stop_at:
                 return self._end(s, "stop_at")
+        if s.steps > 1 and s.pc in self.cuts:
+            return self._end(s, "cut")
         ins = ISA.decode(self.words[s.pc])
         o = ins.ops
         name = ins.name

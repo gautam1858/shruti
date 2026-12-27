@@ -35,7 +35,7 @@ from iss import Sim
 
 from .contract import ContractError, _pin
 from .spi import mode_defines
-from .symex import Byte, SymExec, Wave
+from .symex import Byte, Edges, SymExec, Wave
 
 
 @dataclass
@@ -108,22 +108,6 @@ class _Noise:
                             "the program may not WAIT on it")
 
 
-class _Edges(Wave):
-    """A waveform whose edges come one after another under the caller's assumptions, which
-    prove_slave checks. The level at an edge, or one cycle before it, is then known."""
-
-    def level_at(self, t) -> z3.BoolRef:
-        for i, tt in enumerate(self.times):
-            if t.eq(tt):
-                return self.levels[i]
-            if t.eq(tt - 1):
-                return self.levels[i - 1] if i else self.initial
-        return super().level_at(t)
-
-    def in_order(self) -> z3.BoolRef:
-        return z3.And(*[a < b for a, b in zip(self.times, self.times[1:])])
-
-
 def _master(c: SlaveContract, mode: int, before, skipped: bool, start_low: bool):
     """The master from the loop head on: an optional select the slave has no reply for, a
     clock pulse for another slave, one full select and the start of the next."""
@@ -153,10 +137,10 @@ def _master(c: SlaveContract, mode: int, before, skipped: bool, start_low: bool)
         cs_times, cs_levels = [v["skip_rise"]] + cs_times, [high] + cs_levels
     elif skipped:
         cs_times, cs_levels = [v["skip_fall"], v["skip_rise"]] + cs_times, [low, high] + cs_levels
-    cs = _Edges(z3.BoolVal(not start_low), cs_times, cs_levels)
+    cs = Edges(z3.BoolVal(not start_low), cs_times, cs_levels)
     idle, active = z3.BoolVal(cpol == 1), z3.BoolVal(cpol == 0)
-    sck = _Edges(idle, [v["other_lead"], v["other_trail"]] + [t for p in zip(lead, trail) for t in p],
-                 [active, idle] * 9)
+    sck = Edges(idle, [v["other_lead"], v["other_trail"]] + [t for p in zip(lead, trail) for t in p],
+                [active, idle] * 9)
     return v, lead, trail, rules, cs, sck
 
 
