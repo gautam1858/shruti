@@ -1,8 +1,10 @@
 """python -m shruti prove <program.s> [--contract file] [--min-P]
+python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--out ear/weights/default] [--report file]
 
 prove: proves an Event Machine program against its contract (by default the .contract.yaml
 beside it). Exit status 0 on a proof, 1 on a counterexample, 2 on a usage or input error.
+judge: proves every program, shows a broken one being refused, and runs the protocol tests.
 train: trains the Ear on simulated buses, writes the weight chain (.hex) and configuration
 (.json), and a report with the integer model's accuracy, confusion matrix and OOD rates.
 """
@@ -27,7 +29,11 @@ def main(argv=None) -> int:
     t.add_argument("--report", default="ear/REPORT.md")
     t.add_argument("--no-ood", action="store_true",
                    help="skip the held-out-class (OOD) experiment")
+    sub.add_parser("judge", help="check the main claims: proofs, a refusal, protocol tests")
     a = ap.parse_args(argv)
+    if a.cmd == "judge":
+        from .judge import main as judge
+        return judge()
     if a.cmd == "train":
         return _train(a)
 

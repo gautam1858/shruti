@@ -103,3 +103,9 @@ def test_drawing_of_a_broken_program(name):
     if os.environ.get("UPDATE_EXPECT"):
         path.write_text(text)
     assert text == path.read_text(), f"\n{text}"
+
+
+def test_judge_shows_a_broken_program_being_refused(capsys):
+    from shruti.judge import _refusal
+    assert _refusal()
+    assert "^ cycle" in capsys.readouterr().out
