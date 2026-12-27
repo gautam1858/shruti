@@ -16,9 +16,11 @@ from harness import (EAR_NWIN, EAR_RESULT, EM_BASE, FLAGS, GATES, RXCNT, RXPORT,
                      LivePeer)
 
 import fw
-from fw.host import ds18b20_celsius, dshot_frame, ps2_frame, wiegand26
-from fw.peers import (Ds18b20, I2cMaster, Ps2Host, dshot_decode, i2c_conditions, i2c_timing,
+from fw.host import (ds18b20_celsius, ds18b20_read, dshot_frame, onewire_search, ps2_frame,
+                     wiegand26)
+from fw.peers import (Ds18b20, I2cMaster, OneWireBus, Ps2Host, dshot_decode, i2c_conditions, i2c_timing,
                       uart_decode, wiegand_decode)
+from shruti.load import spi_writes, swap_writes
 
 ROOT = Path(__file__).parents[1]
 
@@ -170,7 +172,6 @@ async def loader_output_runs_and_watch_catches_an_injected_fault(dut):
     (prove/tests/test_load.py checks that they are the same, and that it is proved). Engine 1 then puts one 8-cycle low pulse into a byte, and Watch, told that no pulse may be
     shorter than half a bit, triggers on it and keeps its time; without the pulse it is quiet."""
     from ear.features import log2_code
-    from shruti.load import spi_writes
     from watch.model import EDGE_ANY, SRC_MON0
     chip = await new_chip(dut)
     B = 100
@@ -248,3 +249,79 @@ async def the_ear_names_a_bus_it_was_taught(dut):
             break
     assert seen["ws2812"] == ("WS2812", True, False), seen
     assert GATES or not seen["default"][1], seen
+
+
+@cocotb.test()
+async def one_engine_three_programs(dut):
+    """55 words on an engine of 32: the host changes engine 0's program between 1-Wire resets,
+    bytes and single bits, with the writes and the waits `shruti.load.swap` gives
+    (prove/tests/test_load.py), finds two thermometers on one wire and reads each. Engine 1
+    sends the results as text on a UART meanwhile."""
+    chip = await new_chip(dut)
+    P, hz, B = 30, 5e6, 100
+    words = {"reset": fw.load("onewire", RESET=1), "bytes": fw.load("onewire"),
+             "bits": fw.load("onewire", BITS=1)}
+    frame = {"reset": 168 * P + 6, "bytes": 96 * P + 6, "bits": 12 * P + 6}
+    devices = [Ds18b20(0, hz, -10.125, rom=(0x28, 0x4D, 2, 3, 4, 5, 6)),
+               Ds18b20(0, hz, 21.5, slow=True, rom=(0x28, 0x4D, 2, 3, 0x84, 5, 6))]
+    LivePeer(chip, OneWireBus(devices))
+    for w in spi_writes(fw.load("uart_tx"), B, 1):
+        await chip.xfer(w)
+    began = await chip.start(0b10)
+    now, free, swaps = None, 0, 0
+
+    async def step(kind, data):
+        nonlocal now, free, swaps
+        if kind != now:
+            await chip.ticks(max(0, free - chip.k))
+            for w in swap_writes(words[now], words[kind], P) if now else spi_writes(words[kind], P):
+                await chip.xfer(w)
+            await chip.write(EM_BASE[0], [1])
+            now, swaps = kind, swaps + 1
+        got = []
+        for i in range(0, len(data), 4):
+            part = data[i:i + 4]
+            await chip.write(EM_BASE[0] + TXPORT, part)
+            free = max(free, chip.k) + len(part) * frame[kind]
+            while (await chip.read_reg(0, RXCNT)) < len(part):
+                assert chip.k < free + 1000, "no answer"
+            got += await chip.read(EM_BASE[0] + RXPORT, len(part))
+        return got
+
+    async def run(steps, most=None):
+        answer, n = None, 0
+        while n != most:
+            try:
+                answer, n = await step(*steps.send(answer)), n + 1
+            except StopIteration as done:
+                return done.value
+        return answer
+
+    if GATES:                                                # reset, 0xF0, and the family code
+        steps, bits = onewire_search(), []
+        assert await run(steps, 2) == [0xF0] and swaps == 2
+        answer = [0xF0]
+        for _ in range(8):
+            answer = await step(*steps.send(answer))
+            bits.append(answer[-2] & 1)
+            assert answer[-2] & 1 != answer[-1] & 1, "both devices send the same bit here"
+        assert sum(b << i for i, b in enumerate(bits)) == 0x28 and swaps == 3
+    else:
+        found = await run(onewire_search())
+        assert sorted(found) == sorted(d.rom for d in devices)
+        text = ""
+        for d, celsius in zip(devices, (-10.125, 21.5)):
+            assert await run(ds18b20_read(d.rom)) == celsius
+            line = f"{celsius}\n"
+            for c in line:                                   # engine 1, while engine 0 goes on
+                while (await chip.read_reg(1, TXPORT)) == 4:      # reads as the count
+                    pass
+                await chip.write(EM_BASE[1] + TXPORT, [ord(c)])
+            text += line
+        assert swaps == 14
+        await chip.ticks(60 * B)
+        uart = [(c, v) for c, _, v in chip.pad_trace(began, chip.k, [1])]
+        assert bytes(b for _, b, _ in uart_decode(uart, 1, B, chip.k - began)).decode() == text
+    assert [d.errors for d in devices] == [[], []]
+    await flags_clear(chip, (0, 1))
+    chip.probe = None
