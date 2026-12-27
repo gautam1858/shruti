@@ -16,6 +16,7 @@ The submission's verification report is built from this log: every defect found,
 | Watch RTL vs the Python reference (cocotb) | | | | 0 | | 0 |
 | Building and measuring (synthesis, timing, datasheets) | 4 | | 1 | 1 | | 6 |
 | Proving new firmware (WS2812, SPI bursts), 27 Dec | | | | | 2 | 2 |
+| Proof verdicts against random runs on the ISS (SPI slave, I2C target), 27 Dec: holes in the proofs, the contracts and the random runs | | | | | 5 | 5 |
 | Gate-level simulation (CI, and locally on the Yosys netlist) | | | | 1 | 1 | 2 |
 | Formal properties of the Event Machine (SymbiYosys, 8 Oct) | | | | 0 | | 0 |
 | Audit of README, spec and datasheet claims against the evidence (5-8 Oct) | 10 | | | | | 10 |
@@ -260,7 +261,7 @@ Changing an engine's program (27 Dec): 15 bugs planted one at a time in the writ
 
 SPI slave contract (27 Dec): the first version claimed that MISO stays released for all of an ignored select and allowed 8 cycles between selects. The proof passed because nothing in it checked the release against the next select. Random selects on the ISS, held to the same contract, showed MISO still driven in the first cycle of the next select with CPHA = 1. The check was added, the proof then failed at 8, and the contract now asks for 9.
 
-I2C target contracts (27 Dec): the first version of the proof passed, and was wrong in three ways and the contract in one. Each was found by changing the program or a limit and comparing the verdict with random masters on the ISS held to the same contract; a change that is proved but breaks on the ISS is a hole.
+I2C target contracts (27 Dec): the first version of the proof passed, and was wrong in two ways, its contract in one and the random master in one. Each was found by changing the program or a limit and comparing the verdict with random masters on the ISS held to the same contract; a change that is proved but breaks on the ISS is a hole.
 
 | Hole | Found by | Fix |
 | --- | --- | --- |
@@ -271,4 +272,4 @@ I2C target contracts (27 Dec): the first version of the proof passed, and was wr
 
 After the fixes no change is both proved and broken. Of 162 one-instruction changes to `i2c_target.s` 3 are proved, each a delay changed within the contract's limits, and of 84 to `i2c_target_read.s` 6 are, none of which changes what the bus or the host sees beyond those limits. The rest are refused. The same changes were tried again under looser limits and a slower master, with the same result. Every limit in both contracts is needed: one cycle less, or more for the data setup time, is refused. The receiving program's SCL-low limit is a cycle stricter than the ISS needs.
 
-The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed. So did the five in `test/test_protocols.py`: LSB first (DShot), no gap (Wiegand), no report of a cut-off frame (PS/2), reversed input bits (1-Wire) and a clock not held (I2C reads).
+The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed. So did the two that came later: a UART receiver sampling half a bit early, an SPI slave reading MOSI 12 cycles after the edge, and an I2C master taking a NACK for an ACK. So did the five in `test/test_protocols.py`: LSB first (DShot), no gap (Wiegand), no report of a cut-off frame (PS/2), reversed input bits (1-Wire) and a clock not held (I2C reads).
