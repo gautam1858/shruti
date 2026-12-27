@@ -46,6 +46,7 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
   - Not yet proved: the bus-free time between two transactions (the ISS tests measure it).
 
 - **Loading only what is proved:** `python -m shruti load fw/uart_tx.s --P 434` proves the program and prints the SPI writes that load it, or refuses: no contract, a build the contract does not cover, a P outside the proved range, or a counterexample.
+- **Choosing P from the device's limits:** a contract can list the real part's limits in microseconds (`device:`). `python -m shruti solve fw/ws2812.s --mhz 60` finds every P in the proved range that meets them (18..20 there) and picks one, or prints the limits that contradict each other. The tests check both ends of each range, and the next P on either side, against the device models in `fw/peers.py`. `shruti load --mhz 60` uses the same answer.
 
 Still to come: the SPI slave, both halves of the I2C target, the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
 

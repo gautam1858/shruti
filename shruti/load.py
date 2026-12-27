@@ -102,7 +102,19 @@ def main(a) -> int:
         k, _, v = d.partition("=")
         defines[k] = int(v or 1, 0)
     try:
-        writes, out = plan(a.program, a.P, a.em, defines, a.contract)
+        P = a.P
+        if P is None:
+            from prove import ContractError, contract_for
+            from prove.solve import solve
+            try:
+                found = solve(Path(a.contract) if a.contract else contract_for(a.program), a.mhz)
+            except (ContractError, FileNotFoundError) as e:
+                raise Refused(str(e)) from None
+            if found.P is None:
+                raise Refused(found.report())
+            print(found.report())
+            P = found.P
+        writes, out = plan(a.program, P, a.em, defines, a.contract)
     except Refused as e:
         print(f"REFUSED: {e}")
         return 1

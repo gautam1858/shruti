@@ -1,10 +1,13 @@
 """python -m shruti prove <program.s> [--contract file] [--min-P]
-python -m shruti load <program.s> --P <cycles> [--em 0|1] [-D NAME=value] [--out file.json]
+python -m shruti solve <program.s> --mhz <core clock> [--contract file]
+python -m shruti load <program.s> --P <cycles> | --mhz <core clock> [--em 0|1] [-D NAME=value] [--out file.json]
 python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--out ear/weights/default] [--report file]
 
 prove: proves an Event Machine program against its contract (by default the .contract.yaml
 beside it). Exit status 0 on a proof, 1 on a counterexample, 2 on a usage or input error.
+solve: finds the P that meets the real device's limits, listed in the contract, at a core clock;
+exit status 1 if there is none, with the limits that contradict each other.
 load: proves the program, then prints the host SPI writes that load it; refuses a program that
 is not proved, or a P outside the proved range. Exit status 0 only if it was accepted.
 judge: proves every program, shows a broken one being refused, and runs the protocol tests.
@@ -32,15 +35,31 @@ def main(argv=None) -> int:
     t.add_argument("--report", default="ear/REPORT.md")
     t.add_argument("--no-ood", action="store_true",
                    help="skip the held-out-class (OOD) experiment")
+    sv = sub.add_parser("solve", help="find the P that meets a device's limits")
+    sv.add_argument("program")
+    sv.add_argument("--mhz", required=True, help="core clock in MHz")
+    sv.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
     ld = sub.add_parser("load", help="prove a program, then print the SPI writes that load it")
     ld.add_argument("program")
-    ld.add_argument("--P", type=int, required=True, help="the program's P, in cycles")
+    speed = ld.add_mutually_exclusive_group(required=True)
+    speed.add_argument("--P", type=int, help="the program's P, in cycles")
+    speed.add_argument("--mhz", help="core clock: choose P from the device's limits, as solve does")
     ld.add_argument("--em", type=int, choices=(0, 1), default=0, help="Event Machine")
     ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
     ld.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
     ld.add_argument("--out", help="write the SPI writes to this file as JSON")
     sub.add_parser("judge", help="check the main claims: proofs, a refusal, protocol tests")
     a = ap.parse_args(argv)
+    if a.cmd == "solve":
+        from prove import ContractError, contract_for
+        from prove.solve import solve
+        try:
+            out = solve(Path(a.contract) if a.contract else contract_for(a.program), a.mhz)
+        except (ContractError, FileNotFoundError) as e:
+            print(f"shruti solve: {e}", file=sys.stderr)
+            return 2
+        print(out.report())
+        return 0 if out.P is not None else 1
     if a.cmd == "load":
         from .load import main as load
         return load(a)

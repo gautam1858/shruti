@@ -22,6 +22,12 @@ guarantee:
     start: {within: 6}
     length: "96*P"
   samples: {pin: B0, k: "0..7", at: "(12*k+2)*P - 2"}   # 2 cycles of input latency
+device:                            # DS18B20 datasheet, in us
+  - {what: time slot, is: "12*P", min: 60, max: 120}
+  - {what: low for a 0, is: "11*P", min: 60, max: 120}
+  - {what: low for a 1 or a read, is: "P", min: 1, max: 15}
+  - {what: read after the slot starts, is: "2*P", max: 15}
+  - {what: recovery, is: "P", min: 1}
 bounds: {frames: 2}
 induction:
   loop: top

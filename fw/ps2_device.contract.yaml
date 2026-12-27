@@ -30,6 +30,11 @@ guarantee:
     bits: 11
     start: {within: "P + P//2 + 12"}
     length: "10*C + P + P//2 - 6"
+device:                            # the commonly published PS/2 limits, in us
+  - {what: clock low, is: "P", min: 30, max: 50}
+  - {what: clock high, is: "2*(P//2)", min: 30, max: 50}
+  - {what: data set up before the clock falls, is: "P//2 - 2", min: 5, max: 25}
+  - {what: data held after the clock rises, is: "P//2 + 2", min: 5}
 bounds: {frames: 2}
 induction:
   loop: top

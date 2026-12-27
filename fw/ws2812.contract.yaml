@@ -20,6 +20,11 @@ guarantee:
       - {from: "4*(k-1)*P", to: "(4*(k-1)+1)*P", level: 1, k: "1..8"}
       - {from: "(4*(k-1)+1)*P", to: "(4*(k-1)+2)*P", level: "d[8-k]", k: "1..8"}
       - {from: "(4*(k-1)+2)*P", to: "4*k*P", level: 0, k: "1..8"}
+device:                            # WS2812B datasheet V3, in us
+  - {what: high for a 0, is: "P", min: 0.22, max: 0.38}
+  - {what: high for a 1, is: "2*P", min: 0.58, max: 1.0}
+  - {what: low after a 0, is: "3*P", min: 0.58, max: 1.0}
+  - {what: low after a 1, is: "2*P", min: 0.58, max: 1.0}
 bounds: {frames: 2}
 # Any number of bytes: at the loop head T is the end of the last bit, whose data and low edges
 # are armed at T-3P and T-2P, and the program is past that bit's rising edge.

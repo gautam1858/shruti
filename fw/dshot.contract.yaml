@@ -21,6 +21,10 @@ guarantee:
       - {from: "k*B", to: "k*B + Q", level: 1, k: "0..15"}
       - {from: "k*B + Q", to: "k*B + 2*Q", level: "d[15-k]", k: "0..15"}
       - {from: "k*B + 2*Q", to: "(k+1)*B", level: 0, k: "0..15"}
+device:                            # DShot600, 5% of a bit around the nominal figures, in us
+  - {what: bit time, is: "B", min: 1.584, max: 1.75}
+  - {what: high for a 0, is: "Q", min: 0.542, max: 0.708}
+  - {what: high for a 1, is: "2*Q", min: 1.167, max: 1.333}
 bounds: {frames: 2}
 # Any number of frames: at the loop head T is the end of the gap, and the last bit's data and low
 # edges may still be armed.

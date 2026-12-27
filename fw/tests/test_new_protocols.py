@@ -164,10 +164,10 @@ def test_ps2_inhibit_scenario_catches_planted_bugs(old, new):
 # -- 1-Wire -------------------------------------------------------------------------------
 
 
-def run_onewire(hz, device, resets_only=False, words=None):
+def run_onewire(hz, device, words=None, P=None):
     """Engine 0 moves bytes and engine 1 sends resets, on one pin. Reads the ROM code, asks for
     a conversion and reads the temperature. Returns (presence bits, ROM, scratchpad)."""
-    P = round(6 * hz / 1e6)
+    P = P or round(6 * hz / 1e6)
     programs = words or [fw.load("onewire"), fw.load("onewire", RESET=1)]
     tx, t = [[], []], 10
     for sent in ([0x33] + [0xFF] * 8, [0xCC, 0x44], [0xCC, 0xBE] + [0xFF] * 9):

@@ -21,6 +21,10 @@ guarantee:
     start: {within: 6}
     length: "168*P"
   samples: {pin: B0, at: "95*P - 2"}
+device:                            # DS18B20 datasheet, in us
+  - {what: reset low, is: "84*P", min: 480, max: 960}
+  - {what: presence read after release, is: "11*P - 2", min: 60, max: 75}
+  - {what: high after the reset, is: "84*P", min: 480}
 bounds: {frames: 2}
 induction:
   loop: top

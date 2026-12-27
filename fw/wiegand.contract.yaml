@@ -25,6 +25,9 @@ guarantee:
     bits: 13
     start: {within: 6}
     length: "260*P"
+device:                            # limits quoted from SIA AC-01, in us
+  - {what: pulse, is: "P", min: 20, max: 100}
+  - {what: pulse to pulse, is: "20*P", min: 200, max: 20000}
 bounds: {frames: 2}
 # Any number of words: at the loop head T is the end of the last bit's gap.
 induction:

@@ -11,7 +11,7 @@ The Verilog in `src/` has not changed since commit 733f9ab. Everything on this p
 | 1-Wire master | `onewire.s` | 18, plus 19 for resets on the second engine | P = 30..65,535; resets P = 6..49,000 | DS18B20 thermometer at both ends of its own timing ranges | yes, time scaled |
 | I2C target that can be read | `i2c_target_read.s` beside `i2c_target.s` | 23 and 32, one engine each | not yet | I2C master reading registers after a repeated START | yes |
 
-"Time scaled" means that P and the device model's clock are both smaller by the same factor (10 for 1-Wire and PS/2, 125 for Wiegand), so the simulation ends in seconds; all ratios and limits are the real ones. Nothing here has run on a real device yet.
+"Time scaled" means that P and the device model's clock are both smaller by the same factor (10 for 1-Wire and PS/2, 125 for Wiegand), so the simulation ends in seconds; all ratios and limits are the real ones. Nothing here has run on a real device yet. The right P for a given core clock comes from the same limits: `python -m shruti solve fw/ws2812.s --mhz 60`.
 
 The timing limits come from the WS2812B and DS18B20 datasheets. DShot has no published tolerance, so its model allows 5% of a bit time around the nominal widths. The Wiegand limits are those that card-reader documents quote from SIA AC-01, and the PS/2 limits are the commonly published ones; neither was checked against the original standard.
 

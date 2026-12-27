@@ -53,3 +53,11 @@ def test_a_broken_program_is_refused_with_its_waveform(tmp_path, capsys):
     assert "REFUSED: COUNTEREXAMPLE" in text and "want" in text
     assert main([*args[:1], str(FW / "uart_tx.s"), *args[2:]]) == 0
     assert len(json.loads(out.read_text())) == 4
+
+
+def test_load_can_choose_p_from_the_clock(capsys):
+    assert main(["load", str(FW / "ws2812.s"), "--mhz", "60"]) == 0
+    text = capsys.readouterr().out
+    assert "P = 19 at 60 MHz" in text and "00 82 13 00" in text
+    assert main(["load", str(FW / "ws2812.s"), "--mhz", "5"]) == 1
+    assert "REFUSED: NO P works at 5 MHz" in capsys.readouterr().out
