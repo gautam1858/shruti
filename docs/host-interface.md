@@ -107,6 +107,19 @@ P, the CFG fields and both FIFOs keep their contents, so the host sets them up w
 
 Chip reset leaves program memory undefined, so load all 32 words before starting an EM. Flip-flops do not power up to 0. On the demo board a deselected design is powered down and loses its state, so after selecting it again the host resets it and reloads the programs, P, CFG and the Ear's weights, thresholds and configuration. Pins an EM has driven stay driven after it stops; write RELEASE to let them go.
 
+## Changing the program
+
+An engine holds 32 words, and the host can put another program into it while the other engine, the Ear and Watch carry on. `test/test_protocols.py::one_engine_three_programs` runs a 1-Wire master of three programs, 55 words in all, on one engine this way.
+
+1. Wait until the old program is idle: its last frame is over, not only answered. A program may push its answer before its last edge; `onewire.s` returns a bit 9P before it lets go of the line.
+2. Write 0 to CTRL. Pins stay as they are: a driven pin keeps its level and a released open-drain pin stays released.
+3. Write the program words that differ, then P, CFG_OUT and CFG_IN.
+4. Write 1 to CTRL.
+
+`python -m shruti load NEW --after OLD.contract.yaml[:P]` proves both programs and prints the wait and these writes. The wait comes from the old contract, which says how long a frame takes and that the lines then stay idle until the next one. RUN = 0 is the state from which the new program's proof starts, so the proof holds after a change too. It is refused if a line that both programs use idles at different levels, and for contracts without frames of a fixed length (SPI, I2C and the UART receiver).
+
+At 50 MHz with SCK at 6.25 MHz, changing the 2 words between 1-Wire bytes and single bits takes 22 us, the 12 words between a reset and either takes 53 us, and a full load of 32 words 99 us.
+
 ## Timing
 
 A register write takes effect 4 core cycles after the SCK rising edge that clocks in the data byte's last bit. That is two synchroniser flops, the edge detector and the write strobe. The first cycle of a run is therefore that edge plus 4, and the tests use this to line the chip up with the ISS cycle for cycle.

@@ -51,6 +51,9 @@ def main(argv=None) -> int:
     ld.add_argument("--em", type=int, choices=(0, 1), default=0, help="Event Machine")
     ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
     ld.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
+    ld.add_argument("--after", metavar="CONTRACT[:P]",
+                    help="contract (and P) of the program the engine holds now: write only what "
+                         "differs, and say how long to wait first")
     ld.add_argument("--out", help="write the SPI writes to this file as JSON")
     te = sub.add_parser("teach", help="retrain the Ear on recordings of a real bus")
     te.add_argument("recordings", nargs="+", help="VCD or CSV files from a logic analyser")

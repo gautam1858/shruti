@@ -9,6 +9,7 @@ result is a list of SPI transactions for whatever drives the chip's host port
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -115,7 +116,67 @@ def plan(program, P: int, em: int = 0, defines: Optional[Dict[str, int]] = None,
     return spi_writes(words, P, em, cfg), out
 
 
+# -- changing the program while the rest of the chip runs ----------------------------------
+
+
+@dataclass
+class Swap:
+    """How to put another program into an engine. Wait `busy` cycles for each word the old
+    program was sent since it was last idle, send `writes`, then write 1 to CTRL."""
+    writes: List[List[int]]
+    busy: int
+    words: int                                      # program words that differ
+
+    @property
+    def cycles(self) -> int:
+        """Core cycles the writes take at the fastest SPI clock, an eighth of the core clock."""
+        return 64 * sum(map(len, self.writes))
+
+
+def swap_writes(old: List[int], new: List[int], P: int, em: int = 0,
+                cfg: Optional[Dict[str, int]] = None) -> List[List[int]]:
+    """spi_writes for an engine that holds `old`: only the program words that differ."""
+    stop, program, *rest = spi_writes(new, P, em, cfg)
+    before = spi_writes(old, P, em)[1]
+    changed = [i for i in range(32) if program[2 + 2 * i:4 + 2 * i] != before[2 + 2 * i:4 + 2 * i]]
+    runs: List[List[int]] = []
+    for i in changed:                               # a gap of one word costs what a new write does
+        if runs and i - runs[-1][1] <= 2:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    return [stop, *([WRITE, PROG[em] + 2 * a, *program[2 + 2 * a:4 + 2 * b]] for a, b in runs), *rest]
+
+
+def swap(old, old_P: int, new, P: int, em: int = 0) -> Swap:
+    """From the program of one contract to that of another. Both are proved, or it is Refused.
+    What makes it safe: the old contract says how long a frame takes and that its lines then
+    stay at their idle levels until the next one; stopping an engine leaves its pins as they
+    are; and RUN = 0 puts the engine in the state from which the new program's proof starts.
+    So the old program must be idle, and lines that both use must idle at the same level."""
+    from prove import ContractError, load_contract
+    from prove.contract import eval_expr, names
+    try:
+        a, b = load_contract(old), load_contract(new)
+    except (ContractError, KeyError, TypeError) as e:
+        raise Refused(f"no fixed frame to wait for: {e}") from None
+    for line in a.lines:
+        if line.idle is None:
+            raise Refused(f"{a.path.name} does not say how pin {line.pin} idles")
+        if any(x.pin == line.pin and x.idle != line.idle for x in b.lines):
+            raise Refused(f"pin {line.pin} idles at {line.idle} in {a.path.name} and not in "
+                          f"{b.path.name}")
+    for c, p in ((a, old_P), (b, P)):
+        plan(c.program, p, em, c.defines, c.path)
+    words = [assemble(c.program.read_text(), str(c.program), c.defines) for c in (a, b)]
+    env = names(a, old_P)
+    busy = eval_expr(a.length, env, None) + eval_expr(a.start_within, env, None)
+    pad = [w + [0] * (32 - len(w)) for w in words]
+    return Swap(swap_writes(*words, P, em, b.cfg), busy, sum(x != y for x, y in zip(*pad)))
+
+
 def main(a) -> int:
+    from prove import contract_for
     defines = {}
     for d in a.define or []:
         k, _, v = d.partition("=")
@@ -128,7 +189,7 @@ def main(a) -> int:
                 raise Refused(f"{a.program} needs --P or --mhz")
             P = 0                                           # the program does not use P
         elif P is None:
-            from prove import ContractError, contract_for
+            from prove import ContractError
             from prove.solve import solve
             try:
                 found = solve(Path(a.contract) if a.contract else contract_for(a.program), a.mhz)
@@ -139,10 +200,18 @@ def main(a) -> int:
             print(found.report())
             P = found.P
         writes, out = plan(a.program, P, a.em, defines, a.contract)
+        change = None
+        if a.after:
+            old, _, old_P = a.after.partition(":")
+            change = swap(old, int(old_P or P), a.contract or contract_for(a.program), P, a.em)
+            writes = change.writes
     except Refused as e:
         print(f"REFUSED: {e}")
         return 1
     print(out.report())
+    if change:
+        print(f"wait {change.busy} core cycles per word sent to the old program since it was last idle, "
+              f"then change {change.words} program words: at least {change.cycles} cycles of SPI")
     if a.out:
         Path(a.out).write_text(json.dumps(writes) + "\n")
         print(f"{len(writes)} SPI writes for engine {a.em} in {a.out}")

@@ -7,7 +7,7 @@ import pytest
 
 import fw
 from shruti.__main__ import main
-from shruti.load import Refused, plan, spi_writes
+from shruti.load import Refused, plan, spi_writes, swap, swap_writes
 
 FW = Path(__file__).parents[2] / "fw"
 
@@ -69,3 +69,54 @@ def test_load_can_choose_p_from_the_clock(capsys):
     assert "P = 19 at 60 MHz" in text and "00 82 13 00" in text
     assert main(["load", str(FW / "ws2812.s"), "--mhz", "5"]) == 1
     assert "REFUSED: NO P works at 5 MHz" in capsys.readouterr().out
+
+
+# -- changing the program -----------------------------------------------------------------
+
+ONEWIRE = {"bytes": FW / "onewire.contract.yaml", "bits": FW / "onewire_bit.contract.yaml",
+           "reset": FW / "onewire_reset.contract.yaml"}
+
+
+@pytest.mark.parametrize("old,new,words", [("bytes", "bits", 2), ("bits", "reset", 12),
+                                           ("reset", "bytes", 12)])
+def test_a_swap_is_what_the_rtl_test_does(old, new, words):
+    """The writes and the waits of one_engine_three_programs in test/test_protocols.py."""
+    build = {"bytes": {}, "bits": {"BITS": 1}, "reset": {"RESET": 1}}
+    s = swap(ONEWIRE[old], 30, ONEWIRE[new], 30)
+    assert s.words == words and s.busy == {"bytes": 96, "bits": 12, "reset": 168}[old] * 30 + 6
+    assert s.writes == swap_writes(fw.load("onewire", **build[old]), fw.load("onewire", **build[new]), 30)
+    assert s.cycles == 64 * sum(map(len, s.writes)) < 64 * (3 + 66 + 4 + 4)
+
+
+def test_the_wait_is_for_the_old_programs_own_p():
+    assert swap(ONEWIRE["bits"], 300, ONEWIRE["reset"], 30).busy == 12 * 300 + 6
+    with pytest.raises(Refused, match="outside the proved range"):
+        swap(ONEWIRE["bits"], 29, ONEWIRE["reset"], 30)
+
+
+def test_swaps_that_are_not_covered_are_refused(tmp_path):
+    uart, leds = FW / "uart_tx.contract.yaml", FW / "ws2812.contract.yaml"
+    with pytest.raises(Refused, match="pin 1 idles at 1 in uart_tx.contract.yaml and not in"):
+        swap(uart, 434, leds, 16)
+    with pytest.raises(Refused, match="no fixed frame to wait for"):
+        swap(FW / "spi_master.contract.yaml", 5, uart, 434)
+    broken = tmp_path / "onewire.s"                      # the new program is proved as well
+    src = (FW / "onewire.s").read_text()
+    assert src.count("SET   X, 8\n") == 1
+    broken.write_text(src.replace("SET   X, 8\n", "SET   X, 7\n"))
+    for name in ("onewire.contract.yaml", "onewire_reset.contract.yaml"):
+        (tmp_path / name).write_text((FW / name).read_text())
+    with pytest.raises(Refused, match="COUNTEREXAMPLE"):
+        swap(ONEWIRE["reset"], 30, tmp_path / "onewire.contract.yaml", 30)
+    with pytest.raises(Refused, match="COUNTEREXAMPLE"):   # and so is the old one: its frame
+        swap(tmp_path / "onewire.contract.yaml", 30, ONEWIRE["reset"], 30)   # sets the wait
+
+
+def test_load_after_prints_the_wait_and_the_difference(capsys):
+    assert main(["load", str(FW / "onewire.s"), "-D", "BITS=1", "--contract", str(ONEWIRE["bits"]),
+                 "--P", "300", "--after", str(ONEWIRE["reset"])]) == 0
+    text = capsys.readouterr().out
+    assert "wait 50406 core cycles per word" in text and "change 12 program words" in text
+    assert main(["load", str(FW / "ws2812.s"), "--P", "16", "--after",
+                 f"{FW / 'uart_tx.contract.yaml'}:434"]) == 1
+    assert "REFUSED: pin 1 idles at 1" in capsys.readouterr().out
