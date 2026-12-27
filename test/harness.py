@@ -43,6 +43,7 @@ class LivePeer:
     def __init__(self, chip, device):
         self.chip, self.device = chip, device
         self.pad = [1] * 13
+        self.ext = [1] * 13                        # where fw.peers.Wire starts from
         self.trace = []                            # (tick, pin, level) changes
         device.attach(self)
         chip.probe = self.step

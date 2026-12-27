@@ -9,13 +9,13 @@ import random
 
 import cocotb
 
-from harness import (CFG_OUT, CTRL, EM_BASE, FILTER, FLAGS, GATES, ID, P_LO, RUN_ALL, RXPORT,
+from harness import (CFG_OUT, CTRL, EM_BASE, FILTER, FLAGS, GATES, ID, P_LO, RUN_ALL, RXCNT, RXPORT,
                      SYNC, TXPORT, Chip, LivePeer)
 import randprog
 
 import fw
 from fw.host import i2c_decode, i2c_encode, i2c_steps, spi_burst
-from fw.peers import I2cRegisters, SpiSlave, i2c_timing, uart_decode, ws2812_decode
+from fw.peers import I2cRegisters, I2cSlave, SpiSlave, Wire, i2c_timing, uart_decode, ws2812_decode
 from iss import Sim
 
 
@@ -129,6 +129,60 @@ async def spi_bursts_with_a_live_slave(dut):
         await chip.ticks(40)
         assert rx == replies and slave.transfers == groups, (mode, rx, slave.transfers)
         assert slave.errors == [] and (await chip.read_reg(0, FLAGS)) == 0
+        chip.probe = None
+
+
+@cocotb.test()
+async def two_engines_talk_to_each_other(dut):
+    """Both ends of a link on the two engines, joined by wires outside the chip: uart_tx.s to
+    uart_rx.s, and spi_master.s to spi_slave.s in every mode."""
+    chip = await new_chip(dut)
+    data = [0x00, 0xFF, 0x55, 0xA3]
+    for B in ((16, 434) if not GATES else (16,)):
+        await chip.reset()
+        await chip.setup_em(0, fw.load("uart_tx"), P=B, tx=data)
+        await chip.setup_em(1, fw.load("uart_rx"), P=B)
+        LivePeer(chip, Wire([(1, 2)]))
+        await chip.start(0b11)
+        await chip.ticks(10 * B * len(data) + 60)
+        assert await chip.read_reg(1, RXCNT) == 4
+        assert await chip.read(EM_BASE[1] + RXPORT, 4) == data, B
+        assert [await chip.read_reg(em, FLAGS) for em in (0, 1)] == [0, 0]
+        chip.probe = None
+    out, replies = [0x12, 0xFE, 0x81], [0xC0, 0x0F, 0x55]
+    for mode in ((0, 1, 2, 3) if not GATES else (1,)):
+        await chip.reset()
+        cpol, cpha = mode >> 1, mode & 1
+        P = 8 if cpha else 9                        # the fastest this pair can go
+        await chip.setup_em(0, fw.load("spi_master", CPOL=cpol, CPHA=cpha), P=P, tx=out)
+        await chip.setup_em(1, fw.load("spi_slave", CPOL=cpol, CPHA=cpha, ROW=1), tx=replies)
+        LivePeer(chip, Wire([(3, 7), (1, 5), (0, 4), (6, 2)]))
+        await chip.start(0b11)
+        await chip.ticks(3 * 24 * P)
+        assert await chip.read(EM_BASE[0] + RXPORT, 3) == replies, mode
+        assert await chip.read(EM_BASE[1] + RXPORT, 3) == out, mode
+        assert [await chip.read_reg(em, FLAGS) for em in (0, 1)] == [0, 0]
+        chip.probe = None
+
+
+@cocotb.test()
+async def i2c_writes_without_a_script(dut):
+    """fw/i2c_master.s frames a whole write by itself, for a target that stretches the clock,
+    and stops at a NACK with SYNC flag 1 set."""
+    chip = await new_chip(dut)
+    for nack_at, data in ((None, [0xA0, 0x42, 0x99]), (1, [0xA0, 0x42])):
+        await chip.reset()
+        await chip.setup_em(0, fw.load("i2c_master", FAST=1, ROW=1), P=65,
+                            cfg={"OUT_MSB": 1, "OUT_N": 7}, tx=data)
+        target = I2cSlave(6, 7, address=0x50, stretch=40, nack_at=nack_at)
+        peer = LivePeer(chip, target)
+        await chip.start(0b01)
+        await chip.ticks(len(data) * (9 * 110 + 40) + 200)
+        assert target.errors == [] and target.transactions == [data], (target.errors, target.transactions)
+        t = i2c_timing(peer.trace, 6, 7)
+        assert t["low"] >= 65 and t["high"] >= 32, t
+        assert (await chip.read(SYNC, 1))[0] == (0 if nack_at is None else 0b10)
+        assert (await chip.read_reg(0, FLAGS)) == 0
         chip.probe = None
 
 
