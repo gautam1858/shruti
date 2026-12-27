@@ -66,6 +66,47 @@ def uart_decode(trace: Sequence[Tuple[int, int]], initial: int, period: float,
     return frames
 
 
+# WS2812B limits in us, (min, max): high and low time of a 0 and of a 1, and the reset time
+WS2812_CURRENT = {"high": ((0.22, 0.38), (0.58, 1.0)), "low": ((0.58, 1.0), (0.58, 1.0)),
+                  "reset": 280.0}                        # datasheet V3
+WS2812_ORIGINAL = {"high": ((0.25, 0.55), (0.70, 1.0)), "low": ((0.70, 1.0), (0.25, 0.55)),
+                   "reset": 50.0}                        # 0.4 and 0.85 us, +-0.15 us
+
+
+def ws2812_decode(trace: Sequence[Tuple[int, int]], hz: float, part=WS2812_CURRENT):
+    """WS2812B LED input: decode (cycle, level) edges into frames of bytes, one frame per
+    reset, holding every pulse to the part's datasheet limits. Returns (frames, errors); a low
+    time that is too long but shorter than the reset is an error, as LEDs may take it for one."""
+    us = lambda c: c * 1e6 / hz
+    frames, bits, errors = [[]], [], []
+    edges = [(c, v) for i, (c, v) in enumerate(trace) if i == 0 or v != trace[i - 1][1]]
+    for i, (c, v) in enumerate(edges):
+        if v != 1:
+            continue
+        if i + 1 == len(edges):
+            errors.append(f"{c}: the line stays high")
+            break
+        high = us(edges[i + 1][0] - c)
+        bit = next((b for b, (lo, hi) in enumerate(part["high"]) if lo <= high <= hi), None)
+        if bit is None:
+            errors.append(f"{c}: high for {high:.3f} us")
+            continue
+        bits.append(bit)
+        low = us(edges[i + 2][0] - edges[i + 1][0]) if i + 2 < len(edges) else None
+        if len(bits) == 8:
+            frames[-1].append(int("".join(map(str, bits)), 2))
+            bits = []
+        if low is None or low >= part["reset"]:
+            if bits:
+                errors.append(f"{c}: reset after {len(bits)} bits of a byte")
+                bits = []
+            if low is not None:
+                frames.append([])
+        elif not part["low"][bit][0] <= low <= part["low"][bit][1]:
+            errors.append(f"{c}: low for {low:.3f} us after a {bit}")
+    return frames, errors
+
+
 # -- SPI ----------------------------------------------------------------------------------
 
 
@@ -75,7 +116,8 @@ class SpiSlave(Device):
     CPOL; the leading edge leaves the idle level. With CPHA = 0 it drives bit 7 when CS falls,
     samples MOSI on leading edges and shifts MISO after trailing edges; with CPHA = 1 it
     shifts MISO after leading edges and samples on trailing edges. MISO changes one cycle
-    after the edge the slave sees."""
+    after the edge the slave sees. A select may carry any number of bytes: `received` has
+    them all in order and `transfers` one list per select."""
 
     sck: int
     mosi: int
@@ -86,6 +128,7 @@ class SpiSlave(Device):
     errors: List[str] = field(default_factory=list)
     sample_times: List[int] = field(default_factory=list)   # cycles of the sampling edges
     mode: int = 0
+    transfers: List[List[int]] = field(default_factory=list)
 
     def attach(self, sim) -> None:
         super().attach(sim)
@@ -103,27 +146,34 @@ class SpiSlave(Device):
         trailing = self.prev[self.sck] != cpol and sck == cpol
         sample, shift = (leading, trailing) if cpha == 0 else (trailing, leading)
         if self.prev[self.cs] == 1 and cs == 0:
-            self.selected, self.bit, self.inb = True, 0, 0
-            self.outb = self.responses.pop(0) if self.responses else 0xFF
-            if cpha == 0:
-                self.sim.set_external(self.miso, (self.outb >> 7) & 1, c + 1)
+            self.selected, self.bit, self.inb, self.cur = True, 0, 0, []
+            if cpha == 0:                     # bit 7 goes out with CS
+                self.sim.set_external(self.miso, (self._reply() >> 7) & 1, c + 1)
             if sck != cpol:
                 self.errors.append(f"{c}: CS fell with SCK not at its idle level")
         elif self.selected and sample:
             if self.mosi_changed == c:
                 self.errors.append(f"{c}: MOSI changed on the sampling edge")
-            self.inb = (self.inb << 1) | mosi
+            self.inb = ((self.inb << 1) | mosi) & 0xFF
             self.bit += 1
             self.sample_times.append(c)
-        elif self.selected and shift:
-            if self.bit < 8:                  # present the next bit
-                self.sim.set_external(self.miso, (self.outb >> (7 - self.bit)) & 1, c + 1)
+            if self.bit % 8 == 0:
+                if self.responses:
+                    self.responses.pop(0)
+                self.received.append(self.inb)
+                self.cur.append(self.inb)
+        elif self.selected and shift:         # present the next bit
+            self.sim.set_external(self.miso, (self._reply() >> (7 - self.bit % 8)) & 1, c + 1)
         if self.prev[self.cs] == 0 and cs == 1 and self.selected:
             self.selected = False
-            if self.bit != 8:
+            if self.bit == 0 or self.bit % 8:
                 self.errors.append(f"{c}: CS rose after {self.bit} clocks")
-            self.received.append(self.inb)
+            self.transfers.append(self.cur)
         self.prev = {self.sck: sck, self.mosi: mosi, self.cs: cs}
+
+    def _reply(self) -> int:
+        """The byte being shifted out; it is used up when its last bit is sampled."""
+        return self.responses[0] if self.responses else 0xFF
 
 
 # -- I2C ----------------------------------------------------------------------------------
@@ -191,6 +241,89 @@ class I2cSlave(Device):
                     self.events.append((c, "STRETCH"))
                 self.bit, self.shift = 0, 0
         self.prev_scl, self.prev_sda = scl, sda
+
+
+@dataclass
+class I2cRegisters(Device):
+    """I2C target with 256 registers, as in most sensors and small EEPROMs: the first byte
+    written sets the register pointer, further bytes are stored, and a read returns registers
+    from the pointer on until the master answers with a NACK. The pointer moves on after each
+    byte. Accepts repeated STARTs. `nack_at` NACKs the n-th byte written to it after the
+    address (0 = the pointer), and `stretch` holds SCL low after every SCL fall."""
+
+    scl: int
+    sda: int
+    address: int = 0x50
+    nack_at: Optional[int] = None
+    stretch: int = 0
+    regs: List[int] = field(default_factory=lambda: [(7 * i + 3) & 0xFF for i in range(256)])
+    log: List[str] = field(default_factory=list)
+
+    def attach(self, sim) -> None:
+        super().attach(sim)
+        self.prev = (sim.pad[self.scl], sim.pad[self.sda])
+        self.mode, self.bit, self.shift, self.count, self.ptr = "idle", 0, 0, 0, 0
+
+    def _sda(self, c: int, level: int) -> None:
+        self.sim.set_external(self.sda, level, c + 1)
+
+    def on_cycle(self, c: int) -> None:
+        scl, sda = self.sim.pad[self.scl], self.sim.pad[self.sda]
+        (ps, pd), self.prev = self.prev, (scl, sda)
+        if ps == 1 and scl == 1 and sda != pd:
+            self.log.append("START" if sda == 0 else "STOP")
+            self.mode, self.bit, self.shift = ("address" if sda == 0 else "idle"), 0, 0
+        elif self.mode != "idle" and ps == 0 and scl == 1:
+            self.bit += 1
+            if self.bit <= 8:
+                self.shift = (self.shift << 1 | sda) & 0xFF
+            else:
+                self.master_ack = sda == 0
+        elif self.mode != "idle" and ps == 1 and scl == 0:
+            if self.stretch:
+                self.sim.set_external(self.scl, 0, c + 1)
+                self.sim.set_external(self.scl, 1, c + 1 + self.stretch)
+            self._fall(c)
+
+    def _fall(self, c: int) -> None:
+        if self.mode == "send":
+            if self.bit == 9:
+                self.log.append("ACK" if self.master_ack else "NACK")
+                if not self.master_ack:
+                    self.mode = "idle"
+                    return
+                self.bit = 0
+            if self.bit == 0:
+                self.out = self.regs[self.ptr]
+                self.ptr = (self.ptr + 1) & 0xFF
+                self.log.append(f"send {self.out:02X}")
+            self._sda(c, 1 if self.bit == 8 else self.out >> (7 - self.bit) & 1)
+        elif self.bit == 8:                                  # a byte from the master
+            if self.mode == "address":
+                self.reading = bool(self.shift & 1)
+                ok = self.shift >> 1 == self.address
+                self.log.append(f"address {self.shift >> 1:02X} {'read' if self.reading else 'write'}")
+                self.count = 0
+            else:
+                ok = self.count != self.nack_at
+                self.log.append(f"byte {self.shift:02X}")
+                if ok and self.count == 0:
+                    self.ptr = self.shift
+                elif ok:
+                    self.regs[self.ptr] = self.shift
+                    self.ptr = (self.ptr + 1) & 0xFF
+                self.count += 1
+            if ok:
+                self._sda(c, 0)
+            else:
+                self.mode = "idle"
+        elif self.bit == 9:                                  # the end of our ACK
+            self.bit, self.shift = 0, 0
+            self._sda(c, 1)
+            if self.mode == "address":
+                self.mode = "send" if self.reading else "receive"
+                if self.reading:
+                    self._fall(c)
 
 
 def i2c_timing(trace: Sequence[Tuple[int, int, int]], scl: int, sda: int):
