@@ -23,7 +23,10 @@ never from the float network.
 from __future__ import annotations
 
 import json
+import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -67,6 +70,7 @@ class TrainConfig:
     foreign: int = 200                  # foreign captures for MARGIN (0: none), half held out
     foreign_rate: float = 0.05          # MARGIN target: confident share of foreign windows
     per_class_margins: bool = True      # also calibrate one margin per class (EAR_MARGIN_K)
+    confident_within: float = 0.0       # give up this much accuracy for confidence (0: none)
 
 
 def _scaled(w: np.ndarray) -> Tuple[np.ndarray, float]:
@@ -343,31 +347,68 @@ class Report:
     margins: Optional[List[int]] = None            # per-class MARGIN (EAR_MARGIN_K), if used
 
 
+def confident_share(logits: np.ndarray, y: np.ndarray, per_class: Sequence[int]) -> float:
+    """Mean over classes of the share of a class's windows that are confident and right."""
+    pred = predict(logits)
+    ok = (pred == y) & (margins(logits) >= np.array(per_class)[pred])
+    return float(np.mean([np.mean(ok[y == k]) for k in np.unique(y)]))
+
+
+def _restart(args) -> List[tuple]:
+    """One restart, as (balanced validation accuracy, accuracy, weights, thresholds, shift,
+    confident share). With tc.confident_within, also at the next two shifts: a small shift
+    can need margins above 255, the most the register holds, and then nothing is confident."""
+    Xtr, ytr, Xva, yva, cls_idx, tc, seed, Xcal = args
+    T1, T2, bias = _train_float(Xtr, ytr, cls_idx, tc, seed)
+    s, _ = _best_shift(T1, T2, bias, Xva, yva)
+    if tc.sweeps:
+        T1, T2, bias = refine(T1, T2, bias, s, Xtr, ytr, tc.sweeps, seed)
+    out = []
+    for sh in range(s, min(s + 3, 16) if tc.confident_within else s + 1):
+        L = int_logits(T1, T2, Xva, sh, bias)
+        pv, share = predict(L), 0.0
+        if tc.confident_within:
+            F = None if Xcal is None else int_logits(T1, T2, Xcal, sh, bias)
+            share = confident_share(L, yva, calibrate_classes(L, yva, tc.precision, F, tc.foreign_rate))
+        out.append((balanced_accuracy(pv, yva), float(np.mean(pv == yva)), T1, T2, bias, sh, share))
+    return out
+
+
 def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = ps.CLASSES,
           tc: TrainConfig = TrainConfig(), unknown: Sequence[str] = (),
-          ds: Optional[Dataset] = None) -> Tuple[Model, Report]:
+          ds: Optional[Dataset] = None, parts=None, jobs: int = 1) -> Tuple[Model, Report]:
     """Train on build(captures_per_class, seed, classes), or on `ds` if given (it must be
-    that same dataset; ear.evaluate passes it in to reuse the split)."""
+    that same dataset; ear.evaluate passes it in to reuse the split). `parts` replaces the
+    split into training, validation and test (ear.teach, which adds recordings). `jobs`
+    restarts run at the same time."""
     ds = ds if ds is not None else build(captures_per_class, seed, classes)
-    (Xtr, ytr, _), (Xva, yva, eva), (Xte, yte, ete) = split(ds, seed)
+    (Xtr, ytr, _), (Xva, yva, eva), (Xte, yte, ete) = parts or split(ds, seed)
     cls_idx = [ps.CLASSES.index(c) for c in classes]
-    best = None
-    for r in range(tc.restarts):
-        T1, T2, bias = _train_float(Xtr, ytr, cls_idx, tc, tc.seed + r)
-        s, _ = _best_shift(T1, T2, bias, Xva, yva)
-        if tc.sweeps:
-            T1, T2, bias = refine(T1, T2, bias, s, Xtr, ytr, tc.sweeps, tc.seed + r)
-        pv = predict(int_logits(T1, T2, Xva, s, bias))
-        bal = balanced_accuracy(pv, yva)
-        if best is None or bal > best[0]:
-            best = (bal, float(np.mean(pv == yva)), T1, T2, bias, s)
-    _, val_acc, T1, T2, bias, shift = best
-    Fcal = Fte = None
+    Xcal = Xheld = None
     if tc.foreign:                                 # half sets MARGIN, half is held out
         fds = build_foreign(tc.foreign, seed + 2000)
         Xf, gf = np.array(fds.X, dtype=np.int64).reshape(-1, 72), np.array(fds.group)
-        Fcal = int_logits(T1, T2, Xf[gf % 2 == 0], shift, bias)
-        Fte = int_logits(T1, T2, Xf[gf % 2 == 1], shift, bias)
+        Xcal, Xheld = Xf[gf % 2 == 0], Xf[gf % 2 == 1]
+    work = [(Xtr, ytr, Xva, yva, cls_idx, tc, tc.seed + r, Xcal) for r in range(tc.restarts)]
+    if jobs > 1:                                   # the restarts do not depend on each other
+        old = {k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")}
+        os.environ.update(dict.fromkeys(old, "1"))  # read when a worker imports numpy
+        try:
+            with ProcessPoolExecutor(jobs, mp_context=get_context("spawn")) as pool:
+                tried = list(pool.map(_restart, work))
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k) if v is None else os.environ.update({k: v})
+    else:
+        tried = [_restart(w) for w in work]
+    tried = [c for options in tried for c in options]
+    top = max(c[0] for c in tried)                 # max() below takes the first of equals
+    _, val_acc, T1, T2, bias, shift, _ = max(
+        [c for c in tried if c[0] >= top - tc.confident_within], key=lambda c: (c[6], c[0]))
+    Fcal = Fte = None
+    if tc.foreign:
+        Fcal = int_logits(T1, T2, Xcal, shift, bias)
+        Fte = int_logits(T1, T2, Xheld, shift, bias)
     Lva = int_logits(T1, T2, Xva, shift, bias)
     margin, floor = calibrate(Lva, yva, eva, precision=tc.precision, foreign=Fcal,
                               foreign_rate=tc.foreign_rate)
