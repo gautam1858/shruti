@@ -1,0 +1,29 @@
+# Contract for ws2812.s, current parts (the default build): 8 pulses per byte, MSB first. Each bit
+# lasts 4P: high for P, high or low for P (the data bit), low for 2P. Bytes follow each other
+# with no gap when the host keeps up.
+program: ws2812.s
+assume:
+  P: {min: 6, max: 4000}           # cycles
+  initial: {B1: 0}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  pin: B1
+  idle: {level: 0, from: 1}
+  frames:
+    for_each: tx_fifo
+    start: {within: 6}             # cycles from max(previous byte's end, arrival)
+    length: "32*P"
+    waveform:
+      - {from: "4*(k-1)*P", to: "(4*(k-1)+1)*P", level: 1, k: "1..8"}
+      - {from: "(4*(k-1)+1)*P", to: "(4*(k-1)+2)*P", level: "d[8-k]", k: "1..8"}
+      - {from: "(4*(k-1)+2)*P", to: "4*k*P", level: 0, k: "1..8"}
+bounds: {frames: 2}
+# Any number of bytes: at the loop head T is the end of the last bit, whose data and low edges
+# are armed at T-3P and T-2P, and the program is past that bit's rising edge.
+induction:
+  loop: top
+  slots: [["T-3*P", any], ["T-2*P", 0]]
+  now: ["T-4*P+3", "T-2*P+2"]

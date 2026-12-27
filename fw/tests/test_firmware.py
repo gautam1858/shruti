@@ -20,11 +20,12 @@ TX = 1          # B1, UART TXD
 
 
 def test_word_counts_fit_the_program_memory():
-    names = ("uart_tx", "uart_rx", "spi_master", "spi_slave", "i2c_master", "i2c_target")
+    names = ("uart_tx", "uart_rx", "spi_master", "spi_slave", "i2c_master", "i2c_target",
+             "i2c_master_rw", "ws2812")
     sizes = {n: len(fw.load(n)) for n in names}
     assert sizes == {"uart_tx": 12, "uart_rx": 17, "spi_master": 19, "spi_slave": 18,
-                     "i2c_master": 32, "i2c_target": 32}
-    assert len(fw.load("spi_slave")) == 18
+                     "i2c_master": 32, "i2c_target": 32, "i2c_master_rw": 19, "ws2812": 13}
+    assert len(fw.load("spi_master", BURST=1)) == 20 and len(fw.load("ws2812", OLD=1)) == 12
 
 
 # -- UART TX ------------------------------------------------------------------------------
@@ -688,3 +689,48 @@ def test_spi_master_and_slave_on_two_ems(mode):
     # One cycle less and the master misreads MISO, with no flag raised.
     res = run(P - 1)
     assert res.host_rx[0] != replies and not res.ems[0].LATE
+
+
+# -- WS2812 LEDs ----------------------------------------------------------------------------
+
+
+def run_ws2812(frames, P, hz, old=0, words=None):
+    """Send each frame of colour bytes, with a gap of a tenth more than the reset time."""
+    part = WS2812_ORIGINAL if old else WS2812_CURRENT
+    tx, t = [], 0
+    for f in frames:
+        tx += [(t, b) for b in f]
+        t += len(f) * 8 * (4 - old) * P + int(1.1 * part["reset"] * hz / 1e6)
+    res = Sim([words or fw.load("ws2812", OLD=old)], P=[P], host_tx=[tx]).run(t + 1000)
+    return ws2812_decode(res.pin_trace(TX), hz, part), res
+
+
+@pytest.mark.parametrize("old,hz,P", [(0, 50e6, 16), (0, 60e6, 19), (1, 50e6, 20), (1, 60e6, 24)])
+def test_ws2812_frames_meet_the_datasheet(old, hz, P):
+    rng = random.Random(P)
+    frames = [[rng.randrange(256) for _ in range(3 * n)] for n in (1, 8, 30)]
+    (got, errors), res = run_ws2812(frames, P, hz, old)
+    assert got == frames and errors == [] and not res.ems[0].LATE
+
+
+def test_ws2812_generations_need_different_waveforms():
+    """A 1's low time must be at most 0.55 us on original parts and at least 0.58 us on
+    current ones, so neither build may be used for the other part."""
+    trace = lambda old, P: run_ws2812([[0xA5, 0x3C]], P, 50e6, old)[1].pin_trace(TX)
+    assert ws2812_decode(trace(0, 16), 50e6, WS2812_CURRENT) == ([[0xA5, 0x3C]], [])
+    assert ws2812_decode(trace(1, 20), 50e6, WS2812_ORIGINAL) == ([[0xA5, 0x3C]], [])
+    assert ws2812_decode(trace(0, 16), 50e6, WS2812_ORIGINAL)[1]
+    assert ws2812_decode(trace(1, 20), 50e6, WS2812_CURRENT)[1]
+
+
+@pytest.mark.parametrize("old,new", [
+    ("SHIFT out, msb, 8", "SHIFT out, lsb, 8"),
+    ("        OUT   dout, OSR @T+0     ; a 1", "        OUT   dout, 1 @T+0       ; a 1"),
+    ("        ADDT  P\n.endif", "        ADDT  P/8\n.endif"),
+])
+def test_ws2812_tests_catch_planted_bugs(old, new):
+    src = (fw.FW_DIR / "ws2812.s").read_text()
+    assert src.count(old) == 1
+    frames = [[0x12, 0x34, 0x56]]
+    (got, errors), _ = run_ws2812(frames, 16, 50e6, words=assemble(src.replace(old, new), "x"))
+    assert got != frames or errors
