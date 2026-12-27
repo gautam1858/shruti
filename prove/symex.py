@@ -491,6 +491,8 @@ class SymExec:
                 else:
                     cond = z3.And(z3.Not(now_l), before)
                 cands.append((b + L, z3.And(b + L >= w, cond)))
+            # an edge that can never match (the wrong direction, say) rules nothing out
+            cands = [(t_m, k) for t_m, k in cands if not z3.is_false(z3.simplify(k))]
             # fork: candidate i is the earliest match (ties: the first listed)
             forks, none_before = [], []
             for i, (t_m, cond) in enumerate(cands):

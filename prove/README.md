@@ -48,6 +48,8 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
 - **Loading only what is proved:** `python -m shruti load fw/uart_tx.s --P 434` proves the program and prints the SPI writes that load it, or refuses: no contract, a build the contract does not cover, a P outside the proved range, or a counterexample.
 - **Choosing P from the device's limits:** a contract can list the real part's limits in microseconds (`device:`). `python -m shruti solve fw/ws2812.s --mhz 60` finds every P in the proved range that meets them (18..20 there) and picks one, or prints the limits that contradict each other. The tests check both ends of each range, and the next P on either side, against the device models in `fw/peers.py`. `shruti load --mhz 60` uses the same answer.
 
-Still to come: the SPI slave, both halves of the I2C target, the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
+- **SPI slave:** `fw/spi_slave.contract.yaml` (kind `spi_slave`). Here the master is what is symbolic: every CS and SCK edge has its own time, limited only by the smallest gaps in the contract (SCK phases of 4 cycles, 9 between selects), and MOSI may be anything except in the cycle of its sampling edge. Proved in all four modes for any number of selects, by induction: a select whose reply is queued in time is answered, with every MISO bit right from the sampling edge to the next shifting edge, and any other select is ignored from start to end. Each limit is needed: one cycle less gives a counterexample that the ISS confirms. A master that stops in the middle of a byte is outside the contract; the slave then waits for the rest with MISO still driven. About 15 s per mode.
+
+Still to come: both halves of the I2C target, the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
 
 Tests: `python -m pytest prove`.

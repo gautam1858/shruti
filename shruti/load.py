@@ -46,6 +46,11 @@ def _builds(program: Path, cpath: Path):
         c = load_spi(cpath)
         builds = [(d := mode_defines(m, b), lambda m=m, b=b, d=d: prove_spi(
             c, assemble(text, str(program), d), mode=m, burst=b)) for b in c.bursts for m in c.modes]
+    elif kind == "spi_slave":
+        from prove.spi_slave import load_slave, prove_slave
+        from prove.spi import mode_defines
+        c = load_slave(cpath)
+        builds = [(mode_defines(m), lambda m=m: prove_slave(c, text, m)) for m in c.modes]
     elif kind in ("i2c_master", "i2c_steps"):
         if kind == "i2c_master":
             from prove.i2c import load_i2c as load_k, prove_i2c as prove_k
@@ -103,7 +108,12 @@ def main(a) -> int:
         defines[k] = int(v or 1, 0)
     try:
         P = a.P
-        if P is None:
+        if P is None and a.mhz is None:
+            cpath = Path(a.contract) if a.contract else Path(a.program).with_suffix(".contract.yaml")
+            if cpath.exists() and "P" in yaml.safe_load(cpath.read_text())["assume"]:
+                raise Refused(f"{a.program} needs --P or --mhz")
+            P = 0                                           # the program does not use P
+        elif P is None:
             from prove import ContractError, contract_for
             from prove.solve import solve
             try:

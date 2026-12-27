@@ -43,7 +43,7 @@ Docs (audit of the claims against the evidence, 5 Oct; fixed 8 Oct)
 - The Ear "flags traffic it does not recognise": the out-of-distribution flag misses foreign and held-out traffic (ear/REPORT.md).
 - "A 9600-baud UART and a 1-Mbaud UART produce the same interval histogram": true of the features, but at 9,600 baud a window holds about 6 edges and is gated.
 - "A red team whose bug yield is measured": planned, not measured (since dropped from the plan).
-- "Every protocol program ships with a machine-checked proof": the SPI slave does not have one.
+- "Every protocol program ships with a machine-checked proof": the SPI slave does not have one (it has since 27 Dec).
 - Stale numbers: ~10,900 cells estimated (27,789 synthesised), 28% utilisation (68.6%), and "Next: the Ear" after the Ear was built.
 - "Firmware library with cocotb tests against bus models": the firmware is tested on the ISS against peer models; only UART transmit runs on the RTL.
 
@@ -249,6 +249,11 @@ Firmware and proofs added on 27 Dec, each bug planted alone in the program. "Bus
 | | Bit order out; a 0 held 54 us; no recovery; line read a P late | caught | not run |
 | | A 0 held a P short; line read 9 cycles late | not run | caught |
 | `onewire.s`, RESET = 1 | Reset pulse too short; presence read too late | caught | caught |
+| `spi_slave.s` | LSB first; a bit one cycle late; MOSI read after the edge; seven bits; wrong clock edge | not run | caught |
+| | A missed deselect; MISO never released; MISO driven while waiting for CS | not run | caught |
+| | Answers without a reply; a late reply cuts into the select in progress | not run | caught |
 | `i2c_target_read.s` | Bits inverted, ACK clock not released, data under the other engine's release, NACK taken as ACK, clock not held, LSB first | all 6 caught | no contract yet |
+
+SPI slave contract (27 Dec): the first version claimed that MISO stays released for all of an ignored select and allowed 8 cycles between selects. The proof passed because nothing in it checked the release against the next select. Random selects on the ISS, held to the same contract, showed MISO still driven in the first cycle of the next select with CPHA = 1. The check was added, the proof then failed at 8, and the contract now asks for 9.
 
 The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed. So did the five in `test/test_protocols.py`: LSB first (DShot), no gap (Wiegand), no report of a cut-off frame (PS/2), reversed input bits (1-Wire) and a clock not held (I2C reads).

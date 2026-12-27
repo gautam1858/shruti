@@ -1,6 +1,6 @@
 """python -m shruti prove <program.s> [--contract file] [--min-P]
 python -m shruti solve <program.s> --mhz <core clock> [--contract file]
-python -m shruti load <program.s> --P <cycles> | --mhz <core clock> [--em 0|1] [-D NAME=value] [--out file.json]
+python -m shruti load <program.s> [--P <cycles> | --mhz <core clock>] [--em 0|1] [-D NAME=value] [--out file.json]
 python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--out ear/weights/default] [--report file]
 
@@ -41,8 +41,8 @@ def main(argv=None) -> int:
     sv.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
     ld = sub.add_parser("load", help="prove a program, then print the SPI writes that load it")
     ld.add_argument("program")
-    speed = ld.add_mutually_exclusive_group(required=True)
-    speed.add_argument("--P", type=int, help="the program's P, in cycles")
+    speed = ld.add_mutually_exclusive_group()
+    speed.add_argument("--P", type=int, help="the program's P, in cycles (not for spi_slave.s)")
     speed.add_argument("--mhz", help="core clock: choose P from the device's limits, as solve does")
     ld.add_argument("--em", type=int, choices=(0, 1), default=0, help="Event Machine")
     ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
@@ -84,6 +84,16 @@ def main(argv=None) -> int:
             for out in outs:
                 print(out.report())
             return 0 if all(out.proved for out in outs) else 1
+        if kind == "spi_slave":
+            from prove.spi_slave import load_slave, prove_slave
+            c = load_slave(cpath)
+            print(f"{a.program} against {cpath}:")
+            ok = True
+            for m in c.modes:
+                out = prove_slave(c, Path(a.program).read_text(), mode=m)
+                print(out.report(), flush=True)
+                ok = ok and out.proved
+            return 0 if ok else 1
         if kind in ("receiver", "spi_master", "i2c_master"):
             if kind == "receiver":
                 from prove.reactive import load_receiver as load_k, prove_receiver as prove_k

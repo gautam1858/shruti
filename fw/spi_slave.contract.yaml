@@ -1,0 +1,19 @@
+# Contract for spi_slave.s: modes 0-3, MSB first, one byte per chip select, any number of them.
+program: spi_slave.s
+kind: spi_slave
+modes: [0, 1, 2, 3]              # each proved on the program built with CPOL, CPHA
+loop: idle                       # released, waiting for a reply byte or for CS
+assume:                          # the master, in core clock cycles at the pins (P is not used)
+  pins: {cs: B0, mosi: B1, miso: B2, sck: B3}
+  sck_phase: 4                   # each SCK level lasts at least this long; no two need be equal
+  cs_to_sck: {cpha0: 5, cpha1: 3}  # CS falling to the first edge, at least
+  sck_to_cs: 0                   # last edge to CS rising, at least
+  cs_high: 9                     # CS high between selects, at least (2 cycles after the start)
+  # Every select has exactly 8 clocks: a master that gives up in the middle of a byte leaves
+  # the slave waiting for the rest. MOSI need only be right in the cycle of its sampling edge.
+guarantee:
+  never: [LATE, UNF, HALT]
+  # A select whose reply byte is queued by the cycle after CS falls is answered: MISO carries
+  # each bit from the master's sampling edge to the next shifting edge, and the RX FIFO gets
+  # the byte on MOSI. Any other select is ignored: MISO stays released for all of it.
+  released: 9                    # cycles from CS rising to MISO released, at most
