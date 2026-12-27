@@ -22,7 +22,27 @@
           - {from: "9*P", to: "10*P", level: 1}
 
 Expressions are integers, P, the loop variable k, + - * // by constants, max(a, b), and
-d[i] (bit i of the frame's byte, as a level).
+d[i] (bit i of the frame's word, as a level) or ~d[i] (its complement).
+
+A program that uses more than one line, longer words or an input says so with:
+
+    assume:
+      fixed: {0: 0, 10: 1}             # bits the host's encoder sets the same in every word
+      follows: [B2]                    # open-drain lines nobody else holds: the pad follows
+                                       # the program's own drive (the host leaves it alone)
+    guarantee:
+      let: {B: "P + 2*(P//2)"}         # names for the expressions below, in order
+      idle: {from: 3}
+      lines:                           # instead of pin, idle.level and frames.waveform
+        B2: {idle: 1, waveform: [...]}
+        B3: {waveform: [...]}          # no idle level: only held to its waveform
+      frames:
+        bits: 11                       # one frame per 11-bit word: two bytes, low byte first
+        ...
+      samples: {pin: B0, k: "0..7", at: "(12*k + 2)*P - 2"}
+                                       # bit k returned to the host is the pad's level then
+
+A frame starts at the first drive of any line with an idle level away from it.
 """
 
 from __future__ import annotations
@@ -44,6 +64,13 @@ class ContractError(Exception):
 
 
 @dataclass
+class Line:
+    pin: int
+    idle: Optional[int]                         # None: only its waveform is required
+    waveform: List[Dict[str, Any]]
+
+
+@dataclass
 class Contract:
     path: Path
     program: Path
@@ -53,15 +80,18 @@ class Contract:
     cfg: Dict[str, int]
     fifo: List[Dict[str, str]]
     never: List[str]
-    pin: int
-    idle_level: int
+    lines: List[Line]
     idle_from: int
-    start_within: int
+    start_within: str
     length: str
-    waveform: List[Dict[str, Any]]
     frames_bound: int
     induction: Optional[Dict[str, Any]] = None
     defines: Dict[str, int] = field(default_factory=dict)   # the build this contract is for
+    bits: int = 8                               # of each word sent to the program
+    let: Dict[str, str] = field(default_factory=dict)
+    fixed: Dict[int, int] = field(default_factory=dict)
+    follows: List[int] = field(default_factory=list)
+    samples: Optional[Dict[str, Any]] = None
 
     def with_P_range(self, lo: int, hi: int) -> "Contract":
         c = Contract(**{**self.__dict__})
@@ -84,6 +114,14 @@ def load_contract(path) -> Contract:
         fr = g["frames"]
         if fr.get("for_each") != "tx_fifo":
             raise ContractError("v0 supports frames: for_each: tx_fifo only")
+        if "lines" in g:
+            lines = [Line(_pin(k), None if v.get("idle") is None else int(v["idle"]),
+                          list(v["waveform"])) for k, v in g["lines"].items()]
+        else:
+            lines = [Line(_pin(g["pin"]), int(g["idle"]["level"]), list(fr["waveform"]))]
+        if all(ln.idle is None for ln in lines):
+            raise ContractError(f"{path}: no line has an idle level, so no frame can start")
+        samples = dict(g["samples"], pin=_pin(g["samples"]["pin"])) if "samples" in g else None
         return Contract(
             path=path,
             program=path.parent / raw["program"],
@@ -92,15 +130,18 @@ def load_contract(path) -> Contract:
             cfg=dict(a.get("cfg") or {}),
             fifo=list(a["tx_fifo"]),
             never=list(g.get("never", [])),
-            pin=_pin(g["pin"]),
-            idle_level=int(g["idle"]["level"]),
+            lines=lines,
             idle_from=int(g["idle"]["from"]),
-            start_within=int(fr["start"]["within"]),
+            start_within=str(fr["start"]["within"]),
             length=str(fr["length"]),
-            waveform=list(fr["waveform"]),
             frames_bound=int(raw.get("bounds", {}).get("frames", len(a["tx_fifo"]))),
             induction=raw.get("induction"),
             defines={k: int(v) for k, v in (raw.get("defines") or {}).items()},
+            bits=int(fr.get("bits", 8)),
+            let=dict(g.get("let") or {}),
+            fixed={int(k): int(v) for k, v in (a.get("fixed") or {}).items()},
+            follows=[_pin(x) for x in a.get("follows") or []],
+            samples=samples,
         )
     except KeyError as e:
         raise ContractError(f"{path}: missing key {e}") from None
@@ -127,6 +168,10 @@ def eval_expr(text, env: Dict[str, Any], level_of_bit):
             if n.id not in env:
                 raise ContractError(f"unknown name {n.id!r} in {text!r}")
             return env[n.id]
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Invert):
+            import z3
+            v = ev(n.operand)
+            return z3.Not(v) if isinstance(v, z3.BoolRef) else 1 - v
         if isinstance(n, ast.BinOp):
             l, r = ev(n.left), ev(n.right)
             if isinstance(n.op, ast.Add):
@@ -140,12 +185,22 @@ def eval_expr(text, env: Dict[str, Any], level_of_bit):
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "max":
             import z3
             a, b = ev(n.args[0]), ev(n.args[1])
+            if isinstance(a, int) and isinstance(b, int):
+                return max(a, b)
             return z3.If(a >= b, a, b)
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name) and n.value.id == "d":
             return level_of_bit(env["d"], ev(n.slice))
         raise ContractError(f"unsupported expression {ast.unparse(n)!r} in {text!r}")
 
     return ev(tree)
+
+
+def names(c: "Contract", P) -> Dict[str, Any]:
+    """P and the contract's own names, for eval_expr."""
+    env: Dict[str, Any] = {"P": P}
+    for k, v in c.let.items():
+        env[k] = eval_expr(v, env, None)
+    return env
 
 
 def expand_waveform(waveform) -> List[Dict[str, Any]]:

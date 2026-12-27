@@ -1,0 +1,8 @@
+ws2812.s, P = 16, word 0xA5
+broken: a bit is low for P, not 2P
+contract violated
+
+cycle 0, 2 cycles per column
+B1 want .__/~~~~~~~~~~~~~~~\_______________/~~~~~~~\____________________
+B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
+                                   ^ cycle 54: want 0, got 1

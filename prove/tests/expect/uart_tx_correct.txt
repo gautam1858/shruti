@@ -1,0 +1,7 @@
+uart_tx.s, P = 16, word 0x53
+broken: nothing: the program as it is
+contract holds
+
+cycle 0, 2 cycles per column
+B1 want .~~\_______/~~~~~~~~~~~~~~~\_______________/~~~~~~~\_______/~~~~
+B1 got  _/~\_______/~~~~~~~~~~~~~~~\_______________/~~~~~~~\_______/~~~~

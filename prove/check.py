@@ -5,7 +5,8 @@ The waveform check works on drive events. A pin's level at time t is the level o
 event at or before t (ties broken by event order), or the initial external level if there
 is none. "Level v on [s, e)" is encoded as: the level at s is v, and no event strictly inside
 (s, e) drives the other level. Frame k starts at the first drive to the active level at or
-after the previous frame's end.
+after the previous frame's end. A contract may cover several lines (Wiegand, PS/2): the frame
+then starts at the first of them to leave its idle level.
 """
 
 from __future__ import annotations
@@ -19,9 +20,14 @@ import z3
 
 from asm import assemble
 from iss import simulate
+from iss.isa import load_isa
 
-from .contract import Contract, eval_expr, expand_waveform, load_contract
-from .symex import Byte, Event, Obligation, SymExec, SymResult
+from .contract import Contract, eval_expr, expand_waveform, load_contract, names
+from .draw import draw, pin_name as _name
+from .symex import Byte, Event, Obligation, SymExec, SymResult, Wave
+
+ISA = load_isa()
+
 
 class PinTimeline:
     """The drive events of one pin, with each event's time and the pairwise "j is applied after
@@ -96,36 +102,117 @@ class Frame:
     end: z3.ArithRef
 
 
-def contract_formula(c: Contract, events, P, bytes_: Sequence[Byte], assume=(),
-                     prev_end=None, holds=()):
-    """(property, frames, definitions) for the given drive events. prev_end overrides the
-    contract's idle start; holds adds (from, to, level) intervals that must also hold."""
-    idle = z3.BoolVal(bool(c.idle_level))
+@dataclass
+class Word:
+    """What one frame carries: 1 or 2 FIFO bytes, low byte first."""
+
+    bytes: List[Byte]
+
+    @property
+    def data(self) -> z3.BitVecRef:
+        lo, *hi = self.bytes
+        return z3.Concat(hi[0].data, lo.data) if hi else lo.data
+
+    @property
+    def arrival(self) -> z3.ArithRef:
+        return self.bytes[-1].arrival
+
+
+def _word(c: Contract, data: str, at: str) -> Word:
+    if c.bits <= 8:
+        return Word([Byte(z3.BitVec(data, 8), z3.Int(at))])
+    return Word([Byte(z3.BitVec(f"{data}_{h}", 8), z3.Int(f"{at}_{h}")) for h in ("lo", "hi")])
+
+
+def _arrivals(c: Contract, words: Sequence[Word]) -> List[z3.BoolRef]:
+    """Bytes arrive in order, from cycle 0; the bits the encoder fixes have their values."""
+    out, prev = [], z3.IntVal(0)
+    for w in words:
+        for b in w.bytes:
+            out.append(b.arrival >= prev)
+            prev = b.arrival
+        out += [z3.Extract(i, i, w.data) == v for i, v in c.fixed.items()]
+    return out
+
+
+def contract_formula(c: Contract, res, P, words: Sequence[Word], assume=(), prev_end=None,
+                     holds=(), initial=None):
+    """(named checks, frames, definitions) for the drive events and samples of one path. prev_end
+    overrides the contract's idle start; holds adds (pin, from, to, level) intervals that must
+    also hold; initial gives pin levels before the first event, if not the contract's."""
     defs: list = []
-    tl = PinTimeline(events, c.pin, bool(c.initial.get(c.pin, 1)), defs, assume)
-    segs = expand_waveform(c.waveform)
+    initial = c.initial if initial is None else initial
+    tls = {ln.pin: PinTimeline(res.events, ln.pin, bool(initial.get(ln.pin, 1)), defs, assume)
+           for ln in c.lines}
+    idle = {ln.pin: z3.BoolVal(bool(ln.idle)) for ln in c.lines if ln.idle is not None}
+    segs = {ln.pin: expand_waveform(ln.waveform) for ln in c.lines}
     bit = lambda d, i: z3.Extract(i, i, d) == 1
-    props = [tl.holds_on(a, b, v) for a, b, v in holds]
+    base = names(c, P)
+    props = [tls[pin].holds_on(a, b, v) for pin, a, b, v in holds]
+    samples = []
     frames = []
     prev_end = z3.IntVal(c.idle_from) if prev_end is None else prev_end
-    for b in bytes_:
-        found, s = tl.first_drive(z3.Not(idle), prev_end)
+    for n, w in enumerate(words):
+        found, s = z3.BoolVal(False), z3.IntVal(0)
+        for pin, level in idle.items():
+            f, t = tls[pin].first_drive(z3.Not(level), prev_end)
+            s = z3.If(z3.And(f, z3.Or(z3.Not(found), t < s)), t, s)
+            found = z3.Or(found, f)
+        named = z3.Int(f"start{n}_{id(tls)}")               # named once: smaller formulas
+        defs.append(named == s)
+        s = named
         props.append(found)
-        env = {"P": P, "d": b.data}
+        env = {**base, "d": w.data}
         end = s + eval_expr(c.length, env, bit)
-        props.append(s <= _max(prev_end, b.arrival) + c.start_within)
-        props.append(tl.holds_on(prev_end, s, idle))
-        for seg in segs:
-            env_k = {**env, "k": seg.get("_k", 0)}
-            f = eval_expr(seg["from"], env_k, bit)
-            t = eval_expr(seg["to"], env_k, bit)
-            lv = eval_expr(seg["level"], env_k, bit)
-            lv = lv if isinstance(lv, z3.BoolRef) else z3.BoolVal(bool(lv))
-            props.append(tl.holds_on(s + f, s + t, lv))
+        props.append(s <= _max(prev_end, w.arrival) + eval_expr(c.start_within, base, bit))
+        for pin, level in idle.items():
+            props.append(tls[pin].holds_on(prev_end, s, level))
+        for pin, tl in tls.items():
+            for seg in segs[pin]:
+                env_k = {**env, "k": seg.get("_k", 0)}
+                f = eval_expr(seg["from"], env_k, bit)
+                t = eval_expr(seg["to"], env_k, bit)
+                lv = eval_expr(seg["level"], env_k, bit)
+                lv = lv if isinstance(lv, z3.BoolRef) else z3.BoolVal(bool(lv))
+                props.append(tl.holds_on(s + f, s + t, lv))
+        if c.samples:
+            samples.append(_samples_ok(c, res, n, s, base))
         frames.append(Frame(s, end))
         prev_end = end
-    props.append(tl.holds_on(prev_end, None, idle))
-    return z3.And(*props), frames, defs
+    for pin, level in idle.items():
+        props.append(tls[pin].holds_on(prev_end, None, level))
+    checks = [("waveform", z3.And(*props))]
+    if samples:
+        checks.append(("samples: read at the contract's times and returned in order", z3.And(*samples)))
+    return checks, frames, defs
+
+
+LATENCY = 2                                     # an IN at cycle c returns the pad at c - 2
+
+
+def _samples_ok(c: Contract, res, n: int, start, env) -> z3.BoolRef:
+    """Frame n reads the line at the contract's times and returns those bits in order."""
+    at = expand_waveform([{"at": c.samples["at"], "k": c.samples.get("k", "0..0")}])
+    mine = res.deferred[n * len(at): (n + 1) * len(at)]
+    if len(mine) < len(at) or n >= len(res.pushed) or res.pushed[n][1].size() < len(at):
+        return z3.BoolVal(False)
+    word = res.pushed[n][1]
+    return z3.And(*[z3.And(when - LATENCY == start + eval_expr(x["at"], {**env, "k": x["_k"]}, None),
+                           (z3.Extract(x["_k"], x["_k"], word) == 1) == var)
+                    for x, (var, _, when) in zip(at, mine)])
+
+
+def _drive(pin: int):
+    """The pad of an open-drain line that only the program holds: its own drive."""
+    return lambda s: Wave(z3.BoolVal(True), [e.time for e in s.events if e.pin == pin],
+                          [e.level for e in s.events if e.pin == pin])
+
+
+def _paths(c: Contract, program, P, words: Sequence[Word], assume, **kw) -> List[SymResult]:
+    ex = SymExec(program, P, [b for w in words for b in w.bytes], cfg=c.cfg,
+                 inputs={pin: _drive(pin) for pin in c.follows},
+                 deferred=[c.samples["pin"]] if c.samples else [], **kw)
+    return ex.paths(assume) if c.follows else [ex.run()]
 
 
 def _max(a, b):
@@ -137,29 +224,40 @@ class Outcome:
     proved: bool
     seconds: float
     P_range: Tuple[int, int]
-    model: Optional[dict] = None             # P, bytes, arrivals
+    model: Optional[dict] = None             # P, data and arrival per word, tx FIFO writes
     failed: List[str] = field(default_factory=list)
-    iss_trace: Optional[List[Tuple[int, int]]] = None
+    iss_trace: Optional[List[Tuple[int, int]]] = None        # of the line that goes wrong
     iss_confirms: Optional[bool] = None
-    expected: Optional[List[Tuple[int, int, int]]] = None   # (from, to, level) per segment
     first_mismatch: Optional[Tuple[int, int, int]] = None   # (cycle, expected, iss level)
+    drawing: str = ""
 
     def report(self) -> str:
         lo, hi = self.P_range
         if self.proved:
             return f"PROVED for P in {lo}..{hi}, all data bytes and arrival times ({self.seconds:.2f} s)"
         m = self.model
+        kind, digits = ("word", 4) if len(m["tx"]) > len(m["data"]) else ("byte", 2)
         lines = [f"COUNTEREXAMPLE ({self.seconds:.2f} s): P = {m['P']}, "
-                 + ", ".join(f"byte {i} = 0x{d:02X} at cycle {a}"
+                 + ", ".join(f"{kind} {i} = 0x{d:0{digits}X} at cycle {a}"
                              for i, (d, a) in enumerate(zip(m['data'], m['arrival'])))]
         lines += [f"  violated: {f}" for f in self.failed]
         if self.first_mismatch:
             c, want, got = self.first_mismatch
             lines.append(f"  first mismatch on the ISS: cycle {c}, expected {want}, pin is {got}")
+        lines += [f"  {row}" for row in self.drawing.splitlines()]
         lines.append("  ISS pin trace (cycle, level): "
                      + ", ".join(f"({c}, {v})" for c, v in (self.iss_trace or [])[:40]))
         lines.append(f"  ISS confirms the violation: {self.iss_confirms}")
         return "\n".join(lines)
+
+
+def _flags(c: Contract, res) -> List[Tuple[str, z3.BoolRef]]:
+    out = []
+    for ob in res.obligations:
+        flag = ob.name.split()[1] if ob.name.startswith("never") else None
+        if flag is None or flag in c.never or ob.name.startswith("never LATE"):
+            out.append((f"{ob.name} (word {ob.pc})", ob.cond))
+    return out
 
 
 def prove(c: Contract, words: Optional[List[int]] = None, P_range=None) -> Outcome:
@@ -168,96 +266,121 @@ def prove(c: Contract, words: Optional[List[int]] = None, P_range=None) -> Outco
         words = assemble(c.program.read_text(), str(c.program), c.defines)
     lo, hi = P_range or (c.P_min, c.P_max)
     P = z3.Int("P")
-    bytes_ = [Byte(z3.BitVec(f["data"], 8), z3.Int(f["at"])) for f in c.fifo[: c.frames_bound]]
-    res = SymExec(words, P, bytes_, cfg=c.cfg).run()
+    tx = [_word(c, f["data"], f["at"]) for f in c.fifo[: c.frames_bound]]
+    assume = [P >= lo, P <= hi] + _arrivals(c, tx)
+    paths = _paths(c, words, P, tx, assume)
+    if not paths:
+        raise RuntimeError("no path is feasible: the contract's assumptions contradict each other")
+    for res in paths:
+        checks = _flags(c, res)
+        if res.reason == "WAIT never matches":
+            checks.append((f"WAIT at word {res.stopped_at} ends", z3.BoolVal(False)))
+        props, frames, defs = contract_formula(c, res, P, tx, assume)
+        checks += props
 
-    assume = [P >= lo, P <= hi]
-    prev = z3.IntVal(0)
-    for b in bytes_:
-        assume.append(b.arrival >= prev)
-        prev = b.arrival
+        s = z3.Solver()
+        s.add(*assume, *res.path, *defs)
+        s.add(z3.Not(z3.And(*[cond for _, cond in checks])))
+        r = s.check()
+        if r == z3.unsat:
+            continue
+        if r != z3.sat:
+            raise RuntimeError(f"solver returned {r}")
+        m = s.model()
+        val = lambda x: m.eval(x, model_completion=True).as_long()
+        model = {"P": val(P), "data": [val(w.data) for w in tx],
+                 "arrival": [val(w.arrival) for w in tx],
+                 "tx": [(val(b.arrival), val(b.data)) for w in tx for b in w.bytes]}
+        failed = list(dict.fromkeys(name for name, cond in checks
+                                    if z3.is_false(m.eval(cond, model_completion=True))))
+        out = Outcome(False, time.perf_counter() - t0, (lo, hi), model, failed)
+        _replay(c, words, out)
+        return out
+    return Outcome(True, time.perf_counter() - t0, (lo, hi))
 
-    checks: List[Tuple[str, z3.BoolRef]] = []
-    for ob in res.obligations:
-        flag = ob.name.split()[1] if ob.name.startswith("never") else None
-        if flag is None or flag in c.never or ob.name.startswith("never LATE"):
-            checks.append((f"{ob.name} (word {ob.pc})", ob.cond))
-    prop, frames, defs = contract_formula(c, res.events, P, bytes_, assume)
-    checks.append(("waveform", prop))
 
-    s = z3.Solver()
-    s.add(*assume, *defs)
-    s.add(z3.Not(z3.And(*[cond for _, cond in checks])))
-    r = s.check()
-    secs = time.perf_counter() - t0
-    if r == z3.unsat:
-        return Outcome(True, secs, (lo, hi))
-    if r != z3.sat:
-        raise RuntimeError(f"solver returned {r}")
-    m = s.model()
-    val = lambda x: m.eval(x, model_completion=True).as_long()
-    model = {"P": val(P), "data": [val(b.data) for b in bytes_],
-             "arrival": [val(b.arrival) for b in bytes_]}
-    failed = list(dict.fromkeys(name for name, cond in checks
-                                if z3.is_false(m.eval(cond, model_completion=True))))
-    out = Outcome(False, secs, (lo, hi), model, failed)
-    _confirm_on_iss(c, words, out)
+def replay(c: Contract, words: Sequence[int], P: int, tx: Sequence[Tuple[int, int]]) -> Outcome:
+    """Run the program on the ISS with these FIFO writes, (cycle, word) each, and check the
+    contract on the trace: the same drawing as for a counterexample, for a chosen case."""
+    n = 1 if c.bits <= 8 else 2
+    model = {"P": P, "data": [d for _, d in tx], "arrival": [a for a, _ in tx],
+             "tx": [(a, d >> 8 * i & 0xFF) for a, d in tx for i in range(n)]}
+    out = Outcome(False, 0.0, (P, P), model)
+    _replay(c, list(words), out)
+    out.proved = not out.iss_confirms
     return out
 
 
-def _confirm_on_iss(c: Contract, words, out: Outcome) -> None:
+def _replay(c: Contract, words, out: Outcome) -> None:
     """Re-run the counterexample on the concrete ISS and check the contract on its trace."""
     m = out.model
-    horizon = max(m["arrival"] + [0]) + 30 * m["P"] * (len(m["data"]) + 2) + 1000
+    env = names(c, m["P"])
+    length, within = (eval_expr(x, env, None) for x in (c.length, c.start_within))
+    horizon = max(m["arrival"] + [0]) + (length + within) * (len(m["data"]) + 2) + 1000
     res = simulate(words, horizon, P=m["P"], initial=c.initial, cfg=c.cfg or None,
-                   host_tx=[(a, d) for a, d in zip(m["arrival"], m["data"])])
-    trace = res.pin_trace(c.pin)
-    out.iss_trace = trace
+                   host_tx=list(m["tx"]), log=bool(c.samples))
     em = res.ems[0]
     flags_bad = em.LATE or ("UNF" in c.never and em.UNF) or ("HALT" in c.never and em.halted)
-    # contract on the concrete ISS trace: pad changes become events in order
-    events = [Event(z3.IntVal(t), c.pin, z3.BoolVal(bool(v)), (0, i), -1)
-              for i, (t, v) in enumerate(trace)]
-    bytes_ = [Byte(z3.BitVecVal(d, 8), z3.IntVal(a)) for d, a in zip(m["data"], m["arrival"])]
-    prop, frames, defs = contract_formula(c, events, z3.IntVal(m["P"]), bytes_)
-    chk = z3.Solver()
-    chk.add(*defs, prop)
-    ok = chk.check() == z3.sat           # everything is concrete: sat iff the trace complies
-    out.iss_confirms = bool(flags_bad or not ok)
-    if not ok:
-        out.first_mismatch = _first_mismatch(c, trace, res.initial[c.pin], m)
-
-
-def _first_mismatch(c: Contract, trace, initial, m):
-    """Walk the expected waveform for each frame (started where the ISS started it) and
-    return the first cycle at which the ISS pin differs."""
-    def lvl(t):
-        v = initial
-        for tt, vv in trace:
-            if tt > t:
+    want = _expected(c, res, env, m, horizon)
+    bad = []
+    for pin, a, b, level in want:
+        trace = res.pin_trace(pin)
+        for cyc in [a] + [t for t, _ in trace if a < t < b]:
+            if a < b and res.level_at(pin, cyc) != level:
+                bad.append((cyc, pin, level))
                 break
-            v = vv
-        return v
+    if c.samples:
+        times = _sample_times(c, res, m, env)
+        levels = [sum(res.level_at(c.samples["pin"], t) << i for i, t in enumerate(ts))
+                  for ts in times]
+        read_at = [t - LATENCY for t, _, _, name in res.log if name == "IN"]
+        if list(res.host_rx[0]) != levels or read_at != sum(times, []):
+            flags_bad = True
+    out.iss_confirms = bool(flags_bad or bad)
+    pin = c.lines[0].pin
+    if bad:
+        cyc, pin, level = min(bad)
+        out.first_mismatch = (cyc, level, 1 - level)
+    out.iss_trace = res.pin_trace(pin)
+    out.drawing = draw({ln.pin: ([w[1:] for w in want if w[0] == ln.pin],
+                                 lambda t, p=ln.pin: res.level_at(p, t)) for ln in c.lines},
+                       m["P"], out.first_mismatch and (out.first_mismatch[0], pin), min(m["arrival"] + [0]))
 
-    idle = c.idle_level
-    prev_end = c.idle_from
-    P = m["P"]
+
+def _starts(c: Contract, res, prev_end: int) -> List[int]:
+    return [t for ln in c.lines if ln.idle is not None
+            for t, v in res.pin_trace(ln.pin) if v != ln.idle and t >= prev_end]
+
+
+def _expected(c: Contract, res, env, m, horizon) -> List[Tuple[int, int, int, int]]:
+    """(pin, from, to, level) for every requirement, each frame placed where the ISS started
+    it, or at the latest allowed cycle if it never did."""
+    bit = lambda d, i: d >> i & 1
+    out, prev_end = [], c.idle_from
     for d, a in zip(m["data"], m["arrival"]):
-        starts = [t for t, v in trace if v != idle and t >= prev_end]
-        if not starts:
-            return (max(prev_end, a) + c.start_within, 1 - idle, idle)
-        s = starts[0]
-        for seg in expand_waveform(c.waveform):
-            env = {"P": P, "d": d, "k": seg.get("_k", 0)}
-            bit = lambda dd, i: (dd >> i) & 1
-            f = eval_expr(seg["from"], env, bit)
-            t = eval_expr(seg["to"], env, bit)
-            want = int(eval_expr(seg["level"], env, bit))
-            for cyc in sorted({s + f} | {tt for tt, _ in trace if s + f < tt < s + t}):
-                if lvl(cyc) != want:
-                    return (cyc, want, lvl(cyc))
-        prev_end = s + eval_expr(c.length, {"P": P}, None)
-    return None
+        latest = max(prev_end, a) + eval_expr(c.start_within, env, bit)
+        s = min(_starts(c, res, prev_end) + [latest])
+        for ln in c.lines:
+            if ln.idle is not None:
+                out.append((ln.pin, prev_end, s, ln.idle))
+            for seg in expand_waveform(ln.waveform):
+                e = {**env, "d": d, "k": seg.get("_k", 0)}
+                out.append((ln.pin, s + eval_expr(seg["from"], e, bit),
+                            s + eval_expr(seg["to"], e, bit), int(eval_expr(seg["level"], e, bit))))
+        prev_end = s + eval_expr(c.length, env, bit)
+    out += [(ln.pin, prev_end, horizon, ln.idle) for ln in c.lines if ln.idle is not None]
+    return out
+
+
+def _sample_times(c: Contract, res, m, env) -> List[List[int]]:
+    """Per frame, the cycles at which the contract has the program read the pad."""
+    out, prev_end = [], c.idle_from
+    for _ in m["data"]:
+        s = min(_starts(c, res, prev_end) + [prev_end])
+        at = expand_waveform([{"at": c.samples["at"], "k": c.samples.get("k", "0..0")}])
+        out.append([s + eval_expr(x["at"], {**env, "k": x["_k"]}, None) for x in at])
+        prev_end = s + eval_expr(c.length, env, None)
+    return out
 
 
 def prove_file(program_path, contract_path=None, P_range=None) -> Outcome:
@@ -295,28 +418,60 @@ class InductionOutcome:
                 f"base case {self.base}; induction step {self.step}")
 
 
-def _invariant(c: Contract, final: dict, events, P, T, now) -> z3.BoolRef:
-    """The loop-head invariant from the contract's induction section, at a given state."""
-    ind = c.induction
-    env = {"P": P, "T": T}
-    bit = lambda d, i: None
-    conds = []
-    lo, hi = (eval_expr(e, env, bit) for e in ind["now"])
-    conds += [now >= lo, now <= hi]
-    want = [(eval_expr(t, env, bit), lv) for t, lv in ind["slots"]]
-    fires = [f for f in final["slots"] if f is not None]
-    if len(fires) != len(want):
+def _pending(c: Contract, env) -> List[Tuple[int, z3.ArithRef, object]]:
+    """(pin, time, level or "any") of each drive still armed at the loop head. An entry names
+    its pin as a third item unless the contract has a single line."""
+    from .contract import _pin
+    return [(_pin(rest[0]) if rest else c.lines[0].pin, eval_expr(t, env, None), lv)
+            for t, lv, *rest in c.induction["slots"]]
+
+
+def _invariant(c: Contract, res, P) -> z3.BoolRef:
+    """The loop-head invariant from the contract's induction section, at the end of a path:
+    the drives listed are still armed, any other has fired, and every line with no drive armed
+    is idle."""
+    T, now = res.final["T"], res.final["now"]
+    env = {**names(c, P), "T": T}
+    lo, hi = (eval_expr(e, env, None) for e in c.induction["now"])
+    conds = [now >= lo, now <= hi]
+    want = _pending(c, env)
+    fires = [f if f is not None else now for f in res.final["slots"]]
+    if len(want) > len(fires):
         return z3.BoolVal(False)
-    wt = [w for w, _ in want]
-    conds.append(z3.Or(z3.And(fires[0] == wt[0], fires[1] == wt[1]),
-                       z3.And(fires[0] == wt[1], fires[1] == wt[0])))
-    # the last events armed are the pending slots, with the required levels
-    tail = [e for e in events if e.pin == c.pin][-len(want):]
-    for (w, lv), e in zip(want, tail):
-        conds.append(e.time == w)
-        if lv != "any":
-            conds.append(e.level == z3.BoolVal(bool(lv)))
+    fits = lambda f, i: f == want[i][1] if i < len(want) else f <= now
+    conds.append(z3.Or(*[z3.And(*[fits(f, i) for f, i in zip(fires, order)])
+                         for order in ((0, 1), (1, 0))]))
+    for ln in c.lines:
+        mine = [(t, lv) for pin, t, lv in want if pin == ln.pin]
+        evs = [e for e in res.events if e.pin == ln.pin]
+        if len(evs) < len(mine):
+            return z3.BoolVal(False)
+        if mine:                                # the last drives are the armed ones
+            for (t, lv), e in zip(mine, evs[-len(mine):]):
+                conds.append(e.time == t)
+                if lv != "any":
+                    conds.append(e.level == z3.BoolVal(bool(lv)))
+        elif evs:
+            level = ln.idle if ln.idle is not None else c.induction["rest"][_name(ln.pin)]
+            conds.append(evs[-1].level == z3.BoolVal(bool(level)))
     return z3.And(*conds)
+
+
+def _with_invariant(c, res, P, formula):
+    props, _, defs = formula
+    return [cond for _, cond in props] + ([_invariant(c, res, P)] if res.reason == "stop_at"
+                                          else []), defs
+
+
+def _all(paths, check) -> Tuple[str, List[dict]]:
+    """The first failure over the paths, or "holds", with the state at each path's end."""
+    if not paths:
+        return "vacuous: no path is feasible", []
+    for res in paths:
+        verdict = check(res)
+        if verdict != "holds":
+            return verdict, [r.final["concrete"] for r in paths]
+    return "holds", [r.final["concrete"] for r in paths]
 
 
 def prove_unbounded(c: Contract, source: Optional[str] = None,
@@ -335,9 +490,11 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
     P = z3.Int("P")
     base_assume = [P >= lo, P <= hi]
 
-    def check(assume, res, props) -> str:
+    def check(assume, res, props, defs) -> str:
+        if res.reason != "stop_at":
+            return f"fails: the loop head is not reached again ({res.reason})"
         s = z3.Solver()
-        s.add(*assume, *res.path)
+        s.add(*assume, *defs, *res.path)
         if s.check() != z3.sat:                 # guard against a vacuous proof
             return "vacuous: the assumptions contradict each other"
         conds = [ob.cond for ob in res.obligations] + props
@@ -354,39 +511,34 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
             f" (P = {m.eval(P, model_completion=True)})"
 
     # base case
-    b0 = Byte(z3.BitVec("d0", 8), z3.Int("a0"))
-    res = SymExec(words, P, [b0], cfg=c.cfg, stop_at=(loop, 2)).run()
-    assume = base_assume + [b0.arrival >= 0]
-    prop, frames, defs = contract_formula(c, res.events, P, [b0], assume)
-    inv = _invariant(c, res.final, res.events, P, res.final["T"], res.final["now"])
-    base = check(assume + defs, res, [prop, inv])
-    if res.reason != "stop_at":
-        base = f"fails: the loop head is not reached again ({res.reason})"
-    head = res.final["concrete"]              # shift directions, X, Y, ... at the loop head
+    w0 = _word(c, "d0", "a0")
+    assume = base_assume + _arrivals(c, [w0])
+    base, heads = _all(_paths(c, words, P, [w0], assume, stop_at=(loop, 2)), lambda res: check(
+        assume, res, *_with_invariant(c, res, P, contract_formula(c, res, P, [w0], assume))))
+    head = heads[0] if heads else None         # shift directions, X, Y, ... at the loop head
 
     # induction step
+    if head is None:
+        return InductionOutcome(False, time.perf_counter() - t0, (lo, hi), base, "not tried")
     T0, now0, prev = z3.Int("T0"), z3.Int("now0"), z3.Bool("prev_level")
-    env = {"P": P, "T": T0}
-    nolv = lambda d, i: None
-    slots = []
-    for t_expr, lv in c.induction["slots"]:
-        level = prev if lv == "any" else z3.BoolVal(bool(lv))
-        slots.append((eval_expr(t_expr, env, nolv), c.pin, level))
-    b1 = Byte(z3.BitVec("d1", 8), z3.Int("a1"))
+    env = {**names(c, P), "T": T0}
+    slots = [(t, pin, prev if lv == "any" else z3.BoolVal(bool(lv)))
+             for pin, t, lv in _pending(c, env)]
+    w1 = _word(c, "d1", "a1")
     init = dict(pc=loop, now=now0, T=T0, slots=slots, concrete=head)
-    res = SymExec(words, P, [b1], cfg=c.cfg, init=init, stop_at=(loop, 2)).run()
-    nlo, nhi = (eval_expr(e, env, nolv) for e in c.induction["now"])
-    assume = base_assume + [now0 >= nlo, now0 <= nhi]
-    stop_start = eval_expr(c.induction["slots"][-1][0], env, nolv)
-    prop, frames, defs = contract_formula(
-        c, res.events, P, [b1], assume, prev_end=T0,
-        holds=[(stop_start, T0, z3.BoolVal(bool(c.idle_level)))])
-    inv = _invariant(c, res.final, res.events, P, res.final["T"], res.final["now"])
-    step = check(assume + defs, res, [prop, inv])
-    if res.reason != "stop_at":
-        step = f"fails: the loop head is not reached again ({res.reason})"
-    elif res.final["concrete"] != head:
-        changed = [k for k, v in head.items() if res.final["concrete"][k] != v]
+    nlo, nhi = (eval_expr(e, env, None) for e in c.induction["now"])
+    assume = base_assume + [now0 >= nlo, now0 <= nhi] + _arrivals(c, [w1])
+    rest = {ln.pin: ln.idle if ln.idle is not None else c.induction["rest"][_name(ln.pin)]
+            for ln in c.lines}
+    # from its last armed drive (or from now) to T0 each line is idle
+    since = {ln.pin: [t for t, pin, _ in slots if pin == ln.pin] or [now0] for ln in c.lines}
+    holds = [(pin, ts[-1], T0, z3.BoolVal(bool(rest[pin]))) for pin, ts in since.items()]
+    step, after = _all(_paths(c, words, P, [w1], assume, init=init, stop_at=(loop, 2)),
+                       lambda res: check(assume, res, *_with_invariant(c, res, P, contract_formula(
+                           c, res, P, [w1], assume, prev_end=T0, holds=holds, initial=rest))))
+    if step == "holds" and any(h != head for h in after):
+        other = next(h for h in after if h != head)
+        changed = [k for k, v in head.items() if other[k] != v]
         step = f"fails: {', '.join(changed)} at the loop head differ from the base case"
     return InductionOutcome(base == "holds" and step == "holds", time.perf_counter() - t0,
                             (lo, hi), base, step)

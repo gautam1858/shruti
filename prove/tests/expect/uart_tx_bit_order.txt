@@ -1,0 +1,8 @@
+uart_tx.s, P = 16, word 0x53
+broken: the shift direction is MSB first
+contract violated
+
+cycle 1, 2 cycles per column
+B1 want ~~\_______/~~~~~~~~~~~~~~~\_______________/~~~~~~~\_______/~~~~~
+B1 got  ~~\_______________/~~~~~~~\_______/~~~~~~~\_______________/~~~~~
+                  ^ cycle 21: want 1, got 0
