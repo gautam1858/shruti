@@ -13,7 +13,7 @@ from harness import (EM_BASE, FLAGS, GATES, RXCNT, RXPORT, SYNC, TXPORT, Chip, L
 import fw
 from fw.host import ds18b20_celsius, dshot_frame, ps2_frame, wiegand26
 from fw.peers import (Ds18b20, I2cMaster, Ps2Host, dshot_decode, i2c_conditions, i2c_timing,
-                      wiegand_decode)
+                      uart_decode, wiegand_decode)
 
 
 async def new_chip(dut):
@@ -155,3 +155,52 @@ async def i2c_target_register_reads(dut):
     assert t["low"] >= low and t["high"] >= high and t["data_setup"] >= 16, t
     await flags_clear(chip, (0, 1))
     chip.probe = None
+
+
+@cocotb.test()
+async def loader_output_runs_and_watch_catches_an_injected_fault(dut):
+    """The UART transmitter is loaded with the SPI writes `python -m shruti load` gives for it
+    (prove/tests/test_load.py checks that they are the same, and that it is proved). Engine 1 then puts one 8-cycle low pulse into a byte, and Watch, told that no pulse may be
+    shorter than half a bit, triggers on it and keeps its time; without the pulse it is quiet."""
+    from ear.features import log2_code
+    from shruti.load import spi_writes
+    from watch.model import EDGE_ANY, SRC_MON0
+    chip = await new_chip(dut)
+    B = 100
+    for w in spi_writes(fw.load("uart_tx"), B):
+        await chip.xfer(w)
+    delay = B + B // 2                                      # the middle of data bit 0
+    await chip.setup_em(1, fw.load("glitch"), P=delay)
+    await chip.start(0b11)
+    await chip.ticks(2 * B)
+    await chip.write(0xF0, [1 | EDGE_ANY << 4])             # monitor 0: any edge on B1 ...
+    await chip.write(0xF7, [log2_code(B // 2)])             # ... at most half a bit after the last
+    await chip.write(0xE8, [1 << 1, 0])                     # record B1 only
+    await chip.write(0xE2, [3])                             # and 3 entries after the trigger
+    await chip.write(0xE1, [SRC_MON0])
+    await chip.write(0xE0, [1])                             # arm
+    good = chip.k
+    for b in (0x55, 0xA3):
+        await chip.write(EM_BASE[0] + TXPORT, [b])
+    await chip.ticks(22 * B)
+    assert (await chip.read(0xEC))[0] == 0 and (await chip.read(0xE0))[0] & 0b110 == 0, "no trigger"
+    assert [b for _, b, _ in uart_decode([(c, v) for c, _, v in chip.pad_trace(good, chip.k, [1])],
+                                         1, B, chip.k - good)] == [0x55, 0xA3]
+    await chip.write(EM_BASE[1] + TXPORT, [0])              # arm one pulse
+    begin = chip.k
+    await chip.write(EM_BASE[0] + TXPORT, [0x55])
+    await chip.ticks(12 * B)
+    edges = [(begin + c, v) for c, _, v in chip.pad_trace(begin, chip.k, [1])]
+    fall = edges[0][0]
+    low = [c for c, v in edges if v == 0 and c > fall][0]
+    assert edges[edges.index((low, 0)) + 1] == (low + 8, 1) and low == fall + 2 + delay
+    assert int(dut.uo_out.value) >> 2 & 1, "trigger-out"
+    assert (await chip.read(0xE0))[0] & 0b110 == 0b110, "triggered, and the recorder is full"
+    assert (await chip.read(0xEC))[0] >= 1, "monitor 0 counted it"
+    # the recorder's own timestamps: the 8-cycle pulse is in it, start and end
+    n = (await chip.read(0xE4))[0]
+    data = await chip.read(0xEA, 4 * n)
+    log = [(data[i] | data[i + 1] << 8, data[i + 2] >> 1 & 1) for i in range(0, 4 * n, 4)]
+    pulses = [b[0] - a[0] & 0xFFFF for a, b in zip(log, log[1:]) if a[1] == 0 and b[1] == 1]
+    assert 8 in pulses, log
+    await flags_clear(chip, (0, 1))

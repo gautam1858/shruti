@@ -20,6 +20,7 @@ The timing limits come from the WS2812B and DS18B20 datasheets. DShot has no pub
 - **`OUT pin, OSR @T+d` is most of a pulse-width protocol.** WS2812 and DShot differ only in the steps between three edges.
 - **`~OSR` makes a two-wire protocol cheap.** One data bit goes out on one line and its complement on the other, so Wiegand needs no branch per bit.
 - **Two engines can share a line by taking turns.** 1-Wire resets and I2C target reads both need more than 32 words, and each fits as a second program on the same pins.
+- **An engine can also be the fault.** `glitch.s`, 6 words, puts one short pulse into the other engine's traffic, and Watch catches it.
 
 ## What does not fit, and why
 

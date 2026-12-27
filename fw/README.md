@@ -17,6 +17,7 @@ Event Machine programs, each tested on the ISS against a Python model of the pee
 | `ps2_device.s` | 22 | P = half the clock period, 2,000 for 40 us; one 11-bit word per frame (`fw.host.ps2_frame`), one frame at a time. SYNC flag 0: sent; flag 1: the PC took the clock, send it again | PC that takes the clock at any moment, or after every byte | P >= 24 proved |
 | `onewire.s` | 18 (19 RESET) | P = 300 (6 us); engine 0 for bytes, engine 1 with `-D RESET=1` for resets, on the same pin; send 0xFF to read | DS18B20 at both ends of its timing ranges, and an empty bus | P >= 30 proved |
 | `i2c_target_read.s` | 23 | engine 1, with `i2c_target.s` on engine 0 of the same pins; the steps are in the file | I2C master reading registers after a repeated START, quick and slow hosts | as `i2c_target.s` in the tests; its own limit not measured |
+| `glitch.s` | 6 | P = delay from the line's next falling edge; any byte arms one low pulse of `WIDTH` cycles (8) on a line the other engine is using. For fault demos: no contract, so `shruti load` refuses it | Watch on the RTL (`test/test_protocols.py`) | not measured |
 
 ## Pins
 

@@ -36,7 +36,7 @@ Each host-configured rule monitor matches an edge on one pin, a guard over the 1
 
 ## Proved firmware
 
-Every protocol program is meant to ship with a machine-checked proof that it meets its timing contract; today UART transmit and receive, the SPI master, both I2C masters, WS2812, DShot, Wiegand, the PS/2 device and the 1-Wire master do, and the SPI slave and I2C target are tested but not yet proved. `shruti prove` symbolically executes the ISS over the program with the data bytes and the bit period left symbolic and hands the arithmetic to Z3; a proof or a counterexample trace comes back in seconds, and `shruti load` will refuse an unproven program (planned; the CLI has `prove` and `train` today). The RTL is tied to the ISS by cycle-exact differential testing and by 27 SymbiYosys properties of the Event Machine; a bounded formal equivalence check against a transliteration of the ISS is planned. The aim is that firmware for a protocol the chip was not designed for is accepted or rejected by the prover, not by review. The WS2812 driver is the first such program: written after the RTL was finished, it is proved for any number of bytes and runs on the RTL. The idea goes back to proof-carrying code (Necula and Lee, 1996), with one difference: no proof travels with the firmware, the host runs the prover itself, so the prover is part of what has to be trusted.
+Every protocol program is meant to ship with a machine-checked proof that it meets its timing contract; today UART transmit and receive, the SPI master, both I2C masters, WS2812, DShot, Wiegand, the PS/2 device and the 1-Wire master do, and the SPI slave and I2C target are tested but not yet proved. `shruti prove` symbolically executes the ISS over the program with the data bytes and the bit period left symbolic and hands the arithmetic to Z3; a proof or a counterexample trace comes back in seconds, and `shruti load` turns a program into the host's SPI writes only if exactly those words are proved and P is in the proved range (it does not talk to a board yet). The RTL is tied to the ISS by cycle-exact differential testing and by 27 SymbiYosys properties of the Event Machine; a bounded formal equivalence check against a transliteration of the ISS is planned. The aim is that firmware for a protocol the chip was not designed for is accepted or rejected by the prover, not by review. The WS2812 driver is the first such program: written after the RTL was finished, it is proved for any number of bytes and runs on the RTL. The idea goes back to proof-carrying code (Necula and Lee, 1996), with one difference: no proof travels with the firmware, the host runs the prover itself, so the prover is part of what has to be trusted.
 
 ## Stretch: 10 Mbit Ethernet
 
@@ -58,7 +58,8 @@ What runs on every push:
 - mutation tests of the RTL test suite and of the formal properties, counted apart from real bugs (`docs/verification-log.md`);
 - gate-level simulation of the routed netlist, and a signoff gate on post-route timing, DRC and antenna metrics.
 
-- firmware on the RTL against live bus models: an I2C target that stretches the clock, an SPI slave in every mode, a WS2812 input that checks the datasheet's limits (`test/test.py`), a DS18B20, a PS/2 host, a Wiegand and a DShot input and an I2C master reading registers (`test/test_protocols.py`).
+- firmware on the RTL against live bus models: an I2C target that stretches the clock, an SPI slave in every mode, a WS2812 input that checks the datasheet's limits (`test/test.py`), a DS18B20, a PS/2 host, a Wiegand and a DShot input and an I2C master reading registers (`test/test_protocols.py`);
+- a fault demo on the RTL: one engine puts a 160 ns pulse into the other's UART byte, and Watch triggers on it and records its width (`test/test_protocols.py`).
 
 Planned: formal properties for edge capture (no edge lost while an EM waits) and the flight recorder, and an FPGA prototype (Tang Nano 20K) run against a USB-UART adapter, an SPI flash and an I2C sensor.
 
@@ -92,7 +93,7 @@ The spec's milestone dates for these have passed (`docs/architecture-spec.md`, "
 - FPGA bring-up on a Tang Nano 20K against a USB-UART adapter, an SPI flash and an I2C sensor. The bitstream builds (60% of LUTs, 70 MHz estimated, `fpga/README.md`); nothing has run on a board yet.
 - Formal properties for edge capture and the recorder; a bounded equivalence check of the Event Machine against an ISS transliteration.
 - Confident answers for CAN, which per-class margins do not give (a 20 kHz PWM looks more like CAN than CAN does), and for UART across its baud range: by training.
-- `shruti teach` and `shruti load` (which refuses unproven programs), proofs for the SPI slave and the I2C target, and more protocols the chip was not designed for.
+- `shruti teach`, a link from `shruti load` to a real board, proofs for the SPI slave and the I2C target, and more protocols the chip was not designed for.
 - Low-speed USB and the Ethernet stretch: not started.
 
 ### Known limitations
