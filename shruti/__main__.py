@@ -1,6 +1,7 @@
 """python -m shruti prove <program.s> [--contract file] [--min-P]
 python -m shruti solve <program.s> --mhz <core clock> [--contract file]
 python -m shruti load <program.s> [--P <cycles> | --mhz <core clock>] [--em 0|1] [-D NAME=value] [--out file.json]
+python -m shruti teach <recording.vcd|.csv> ... --as <name> [--replace <class>] [--out stem]
 python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--out ear/weights/default] [--report file]
 
@@ -10,6 +11,9 @@ solve: finds the P that meets the real device's limits, listed in the contract, 
 exit status 1 if there is none, with the limits that contradict each other.
 load: proves the program, then prints the host SPI writes that load it; refuses a program that
 is not proved, or a P outside the proved range. Exit status 0 only if it was accepted.
+teach: retrains the Ear on logic-analyser recordings of a bus it does not know, or of one it
+does, tests it on recordings kept out of training, and writes the weights and the host SPI
+writes that load them.
 judge: proves every program, shows a broken one being refused, and runs the protocol tests.
 train: trains the Ear on simulated buses, writes the weight chain (.hex) and configuration
 (.json), and a report with the integer model's accuracy, confusion matrix and OOD rates.
@@ -48,6 +52,19 @@ def main(argv=None) -> int:
     ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
     ld.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
     ld.add_argument("--out", help="write the SPI writes to this file as JSON")
+    te = sub.add_parser("teach", help="retrain the Ear on recordings of a real bus")
+    te.add_argument("recordings", nargs="+", help="VCD or CSV files from a logic analyser")
+    te.add_argument("--as", dest="name", required=True, help="the bus: a new name or a class")
+    te.add_argument("--replace", help="for a new name: the class whose place it takes")
+    te.add_argument("--signals", help="names of up to 4 signals to watch, with commas")
+    te.add_argument("--mhz", type=float, default=50, help="the chip's core clock (50)")
+    te.add_argument("--filter", type=int, choices=(0, 1, 2), default=0,
+                    help="input filter: 0 off, 1 2-of-3, 2 3-of-5")
+    te.add_argument("--prescale", type=int, choices=(1, 4, 16, 64),
+                    help="cycles per tick (default: what each recording needs)")
+    te.add_argument("--captures", type=int, default=400, help="simulated captures per class (400)")
+    te.add_argument("--seed", type=int, default=1)
+    te.add_argument("--out", default="taught", help="writes <out>.hex, .json and .spi.json")
     sub.add_parser("judge", help="check the main claims: proofs, a refusal, protocol tests")
     a = ap.parse_args(argv)
     if a.cmd == "solve":
@@ -68,6 +85,8 @@ def main(argv=None) -> int:
         return judge()
     if a.cmd == "train":
         return _train(a)
+    if a.cmd == "teach":
+        return _teach(a)
 
     from asm import AsmError, assemble
     from prove import ContractError, contract_for, load_contract, min_P, prove, Unsupported
@@ -142,6 +161,48 @@ def main(argv=None) -> int:
     if a.min_P and out.proved:
         print(f"smallest P for which the contract holds: {min_P(c, words)}")
     return 0 if out.proved else 1
+
+
+def _teach(a) -> int:
+    import json
+    from ear.captures import CaptureError, read
+    from ear.teach import teach
+    from ear.train import load, save
+    from .load import ear_writes
+    shipped = Path(__file__).parents[1] / "ear/weights/default"
+    try:
+        recs = [read(p, a.mhz * 1e6, a.signals.split(",") if a.signals else None)
+                for p in a.recordings]
+        out = teach(recs, a.name, a.replace, a.captures, a.seed, a.filter, a.prescale,
+                    old=load(shipped))
+    except (CaptureError, OSError) as e:
+        print(f"shruti teach: {e}", file=sys.stderr)
+        return 2
+    P, stem, r = out.prescales[0], Path(a.out), out.report
+    save(out.model, r, stem)
+    stem.with_suffix(".spi.json").write_text(json.dumps(ear_writes(out.model, prescale=P)) + "\n")
+    whole = any(held for _, held, _ in out.by_file)
+    what = "from recordings kept out of training" if whole else (
+        "from the last part of each recording (with 5 or more, whole ones would be kept out)")
+    print(f"{a.name}: trained on {out.used} recorded windows; tested on {out.after.windows} {what}")
+    print(f"  weights shipped now: {out.before.line()}")
+    print(f"  taught weights:      {out.after.line()}")
+    print("file by file:" + (" (* kept out of training)" if whole else ""))
+    for name, held, s in out.by_file:
+        weak = "" if s.confident_right >= 0.5 * s.windows else (
+            "   <- wrong" if s.right < 0.5 * s.windows else "   <- right but not confident")
+        print(f"  {'*' if held else ' '} {name}: {s.line()}{weak}")
+    was = json.loads(shipped.with_suffix(".json").read_text())["report"]["recall"]
+    print("held-out windows right per class, the other classes simulated: " + ", ".join(
+        f"{c} {v:.0%}" + (f" (was {was[c]:.0%})" if c in was and v < was[c] - 0.02 else "")
+        for c, v in r.recall.items()))
+    print(f"confident on {r.confident_rate:.0%} of all held-out windows, {r.confident_accuracy:.1%} of "
+          f"those right; on {r.foreign_confident:.0%} of windows of signals that are no class")
+    print(f"prescaler: {P} cycles per tick" + (f" (some recordings need {out.prescales[1:]})"
+                                               if len(out.prescales) > 1 else ""))
+    print(f"wrote {stem}.hex, {stem}.json and {stem}.spi.json (the SPI writes that load them; "
+          "then 00 B0 01 starts the Ear)")
+    return 0
 
 
 def _train(a) -> int:

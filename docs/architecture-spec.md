@@ -122,7 +122,7 @@ The retraining loop is what makes the Ear reprogrammable after fabrication, and 
 3. Verify: a bit-exact Python reference and the RTL (cocotb) run the same snapshots and must produce identical logits; the formal datapath proof in section 9 covers every weight set once.
 4. Load: the host writes 1,344 bits over SPI at boot, in under a millisecond.
 
-Shipped as a CLI, `shruti teach`, `shruti train`, `shruti load`, this is the demo: teach the chip an undocumented bus in minutes, with no re-spin. Status, 8 Oct 2026: `shruti train` exists; `shruti teach` and `shruti load` are planned.
+Shipped as a CLI, `shruti teach`, `shruti train`, `shruti load`, this is the demo: teach the chip an undocumented bus in minutes, with no re-spin. Status, 8 Oct 2026: `shruti train` exists; `shruti teach` and `shruti load` are planned. 27 Dec 2026: all three exist. `shruti teach` learns from logic-analyser recordings (VCD or CSV); so far it has only been given simulated ones, and reading the features out of the chip itself (step 1) waits for a board.
 
 ## Watch: rule monitors, anomaly trigger, flight recorder
 

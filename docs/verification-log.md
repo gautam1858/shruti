@@ -38,7 +38,7 @@ Spec / ISA
 Docs (audit of the claims against the evidence, 5 Oct; fixed 8 Oct)
 - SymbiYosys properties on the scheduler, capture and FIFOs were described as part of the verification; none existed. 27 Event Machine properties now do; capture is still planned.
 - "The RTL is tied to the ISS by bounded formal equivalence": not built; the link is differential testing plus the properties.
-- `shruti load` "refuses an unproven program", and `shruti teach`: neither command exists yet.
+- `shruti load` "refuses an unproven program", and `shruti teach`: neither command exists yet (both do since 27 Dec).
 - An FPGA prototype "proven against" real devices, with a badge for a workflow that never ran: no FPGA build exists.
 - The Ear "flags traffic it does not recognise": the out-of-distribution flag misses foreign and held-out traffic (ear/REPORT.md).
 - "A 9600-baud UART and a 1-Mbaud UART produce the same interval histogram": true of the features, but at 9,600 baud a window holds about 6 edges and is gated.
@@ -253,6 +253,8 @@ Firmware and proofs added on 27 Dec, each bug planted alone in the program. "Bus
 | | A missed deselect; MISO never released; MISO driven while waiting for CS | not run | caught |
 | | Answers without a reply; a late reply cuts into the select in progress | not run | caught |
 | `i2c_target_read.s` | Bits inverted, ACK clock not released, data under the other engine's release, NACK taken as ACK, clock not held, LSB first | all 6 caught | no contract yet |
+
+`shruti teach` (27 Dec): 18 bugs planted one at a time in the recording reader, the retraining and the SPI writes that load the Ear. The first version of `ear/tests/test_teach.py` caught 14. It missed windows with too few edges let through, the replaced class still trained, the held-out score taken on training windows, and the sign of a negative floor lost; after four additions it catches all 18. Two mistakes were found by running the taught weights on fresh data and on the RTL: the confidence margins were set on recordings at other bit timings only, so the Ear was never confident at the two fastest (they are now set on the end of every recording trained on, and the report is file by file), and a line that falls just before the first bit spoils the first window (a limit of the features, now in the README).
 
 SPI slave contract (27 Dec): the first version claimed that MISO stays released for all of an ignored select and allowed 8 cycles between selects. The proof passed because nothing in it checked the release against the next select. Random selects on the ISS, held to the same contract, showed MISO still driven in the first cycle of the next select with CPHA = 1. The check was added, the proof then failed at 8, and the contract now asks for 9.
 
