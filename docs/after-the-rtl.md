@@ -22,6 +22,8 @@ The timing limits come from the WS2812B and DS18B20 datasheets. DShot has no pub
 - **Two engines can share a line by taking turns.** 1-Wire resets and I2C target reads both need more than 32 words, and each fits as a second program on the same pins.
 - **An engine can also be the fault.** `glitch.s`, 6 words, puts one short pulse into the other engine's traffic, and Watch catches it.
 
+- **The Ear can learn a bus it was not built for.** `python -m shruti teach` retrained it on recordings of `ws2812.s`, and the finished RTL then names WS2812 on its class pins, confidently, while one of its own engines sends it (`ear/README.md`).
+
 ## What does not fit, and why
 
 | Protocol | Reason |

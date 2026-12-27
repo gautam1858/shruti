@@ -6,14 +6,21 @@
 # run with time scaled down: the program sees a smaller P and the device model a slower clock,
 # so every ratio and every limit is the real one.
 
+import json
+import random
+from pathlib import Path
+
 import cocotb
 
-from harness import (EM_BASE, FLAGS, GATES, RXCNT, RXPORT, SYNC, TXPORT, Chip, LivePeer)
+from harness import (EAR_NWIN, EAR_RESULT, EM_BASE, FLAGS, GATES, RXCNT, RXPORT, SYNC, TXPORT, Chip,
+                     LivePeer)
 
 import fw
 from fw.host import ds18b20_celsius, dshot_frame, ps2_frame, wiegand26
 from fw.peers import (Ds18b20, I2cMaster, Ps2Host, dshot_decode, i2c_conditions, i2c_timing,
                       uart_decode, wiegand_decode)
+
+ROOT = Path(__file__).parents[1]
 
 
 async def new_chip(dut):
@@ -204,3 +211,40 @@ async def loader_output_runs_and_watch_catches_an_injected_fault(dut):
     pulses = [b[0] - a[0] & 0xFFFF for a, b in zip(log, log[1:]) if a[1] == 0 and b[1] == 1]
     assert 8 in pulses, log
     await flags_clear(chip, (0, 1))
+
+
+@cocotb.test()
+async def the_ear_names_a_bus_it_was_taught(dut):
+    """WS2812 is no class of the shipped weights. ear/weights/ws2812 came out of `shruti teach`,
+    from recordings of the LED firmware (`python -m ear.demo`). Here engine 0 sends new frames, at
+    a bit timing kept out of that training, and the Ear, watching the same pin, is confident of
+    the taught class. The shipped weights are confident of nothing."""
+    from ear.mlp import Config, Model
+    P, rng, seen = 16, random.Random(77), {}
+    chip = await new_chip(dut)
+    for weights in ("ws2812", "default"):
+        await chip.reset()
+        stem = ROOT / "ear/weights" / weights
+        meta = json.loads(stem.with_suffix(".json").read_text())
+        await chip.load_ear(Model.from_hex(stem.with_suffix(".hex").read_text(), Config(**meta["config"])),
+                            sel=(1, 0, 2, 3))
+        data = [rng.randrange(256) for _ in range(54 if not GATES else 20)]
+        await chip.setup_em(0, fw.load("ws2812"), P=P, tx=data[:4])
+        start = await chip.start(0b01)
+        await chip.start_ear()          # after the engine has pulled the line low (ear/README.md)
+        for i, b in enumerate(data[4:]):                     # one byte leaves the FIFO every 32P
+            await chip.ticks(max(0, start + 32 * P * (i + 1) - chip.k))
+            await chip.write(EM_BASE[0] + TXPORT, [b])
+        await chip.ticks(start + 32 * P * len(data) - chip.k)
+        n, result = (await chip.read(EAR_NWIN))[0], (await chip.read(EAR_RESULT))[0]
+        assert n >= (3 if not GATES else 1) and result & 0x80, "windows classified"
+        name = meta["report"]["classes"][result & 7]
+        seen[weights] = (name, bool(result & 0x08), bool(result & 0x10))      # confident, unknown
+        if weights == "ws2812":
+            pins = int(dut.uo_out.value)
+            assert (pins >> 4 & 7, pins >> 3 & 1) == (result & 7, 1), "the class pins show it"
+        await flags_clear(chip)
+        if GATES:
+            break
+    assert seen["ws2812"] == ("WS2812", True, False), seen
+    assert GATES or not seen["default"][1], seen
