@@ -1,0 +1,33 @@
+# Contract for wiegand.s: 13 bits per word, MSB first, each a low pulse of P on D0 (a 0) or D1
+# (a 1) and then 19P with both lines high. Words follow each other with the same spacing.
+program: wiegand.s
+assume:
+  P: {min: 4, max: 65535}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 1}
+  lines:
+    B0:
+      idle: 1
+      waveform:
+        - {from: "20*k*P", to: "(20*k+1)*P", level: "d[12-k]", k: "0..12"}
+        - {from: "(20*k+1)*P", to: "20*(k+1)*P", level: 1, k: "0..12"}
+    B1:
+      idle: 1
+      waveform:
+        - {from: "20*k*P", to: "(20*k+1)*P", level: "~d[12-k]", k: "0..12"}
+        - {from: "(20*k+1)*P", to: "20*(k+1)*P", level: 1, k: "0..12"}
+  frames:
+    for_each: tx_fifo
+    bits: 13
+    start: {within: 6}
+    length: "260*P"
+bounds: {frames: 2}
+# Any number of words: at the loop head T is the end of the last bit's gap.
+induction:
+  loop: top
+  slots: [["T-19*P", 1, B1], ["T-19*P", 1, B0]]
+  now: ["T-20*P+3", "T-20*P+45"]

@@ -1,0 +1,30 @@
+# Contract for dshot.s: 16 pulses per frame, MSB first, high for 3H (0) or 6H (1) of a bit of
+# 8H, where H stands for P/8 with P/4 and P/8 each rounded down. Then low for at least 2 bits.
+program: dshot.s
+assume:
+  P: {min: 16, max: 8000}
+  initial: {B1: 0}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  pin: B1
+  idle: {level: 0, from: 1}
+  let: {Q: "P//4 + P//8", B: "2*Q + P//4", G: "P + 2*(P//2)"}
+  frames:
+    for_each: tx_fifo
+    bits: 16
+    start: {within: 8}
+    length: "16*B + G"
+    waveform:
+      - {from: "k*B", to: "k*B + Q", level: 1, k: "0..15"}
+      - {from: "k*B + Q", to: "k*B + 2*Q", level: "d[15-k]", k: "0..15"}
+      - {from: "k*B + 2*Q", to: "(k+1)*B", level: 0, k: "0..15"}
+bounds: {frames: 2}
+# Any number of frames: at the loop head T is the end of the gap, and the last bit's data and low
+# edges may still be armed.
+induction:
+  loop: top
+  slots: [["T-G-P//4-Q", any], ["T-G-P//4", 0]]
+  now: ["T-G-B+3", "T-G-B+9"]

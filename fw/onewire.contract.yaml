@@ -1,0 +1,29 @@
+# Contract for onewire.s, the default build: 8 time slots per byte, LSB first. The master pulls
+# low for P, holds a 0 to 11P, and releases the line for at least P before the next slot. It
+# returns the line's level 2P into each slot, whatever a device does.
+program: onewire.s
+assume:
+  P: {min: 30, max: 65535}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 1}
+  lines:
+    B0:
+      idle: 1
+      waveform:
+        - {from: "12*k*P", to: "(12*k+1)*P", level: 0, k: "0..7"}
+        - {from: "(12*k+1)*P", to: "(12*k+11)*P", level: "d[k]", k: "0..7"}
+        - {from: "(12*k+11)*P", to: "12*(k+1)*P", level: 1, k: "0..7"}
+  frames:
+    for_each: tx_fifo
+    start: {within: 6}
+    length: "96*P"
+  samples: {pin: B0, k: "0..7", at: "(12*k+2)*P - 2"}   # 2 cycles of input latency
+bounds: {frames: 2}
+induction:
+  loop: top
+  slots: [["T-P", 1]]
+  now: ["T-10*P", "T-9*P"]

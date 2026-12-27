@@ -1,0 +1,38 @@
+# Contract for ps2_device.s sending while the PC leaves the clock alone: 11 clocks of low P and
+# high 2*(P//2), each data bit on the line from a quarter period before its clock falls until
+# the middle of the next high phase. What the program does when the PC takes the clock is
+# tested, not proved.
+program: ps2_device.s
+assume:
+  P: {min: 24, max: 65535}
+  fixed: {0: 0, 10: 1}             # start and stop bits, from fw.host.ps2_frame
+  follows: [B2]                    # nobody else holds the clock
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  let: {C: "P + 2*(P//2)"}
+  idle: {from: 1}
+  lines:
+    B2:
+      idle: 1
+      waveform:
+        - {from: "k*C", to: "k*C + P", level: 0, k: "0..10"}
+        - {from: "k*C + P", to: "(k+1)*C", level: 1, k: "0..9"}
+        - {from: "10*C + P", to: "10*C + P + P//2 - 6", level: 1}
+    B3:
+      waveform:
+        - {from: "k*C - P//2 + 2", to: "k*C + P + P//2 + 2", level: "d[k]", k: "0..9"}
+        - {from: "10*C - P//2 + 2", to: "10*C + P + P//2 - 6", level: 1}
+  frames:
+    for_each: tx_fifo
+    bits: 11
+    start: {within: "P + P//2 + 12"}
+    length: "10*C + P + P//2 - 6"
+bounds: {frames: 2}
+induction:
+  loop: top
+  slots: []
+  rest: {B3: 1}
+  now: ["T", "T+5"]

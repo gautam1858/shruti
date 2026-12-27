@@ -1,0 +1,8 @@
+onewire.s, P = 300, word 0xCC
+broken: a 0 is held for 3P, not 11P
+contract violated
+
+cycle 19, 37 cycles per column
+B0 want ________________________________________________________________
+B0 got  ________________________/~~~~~~~~\_______________________/~~~~~~
+                                ^ cycle 907: want 0, got 1

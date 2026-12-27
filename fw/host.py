@@ -71,3 +71,54 @@ def i2c_decode(transfers: Sequence[tuple], rx: Sequence[int]) -> List[dict]:
             at += 9
         out.append({"acks": acks, "data": data})
     return out
+
+
+# -- Protocols added after the RTL was finished ------------------------------------------------
+
+
+def _low_first(words: Sequence[int]) -> List[int]:
+    return [x for w in words for x in (w & 0xFF, w >> 8)]
+
+
+def dshot_frame(throttle: int, telemetry: bool = False) -> List[int]:
+    """TX bytes for one fw/dshot.s frame. Throttle 0 stops the motor, 1-47 are commands and
+    48-2047 set the speed."""
+    if not 0 <= throttle <= 2047:
+        raise ValueError(f"throttle {throttle} is not in 0..2047")
+    data = throttle << 1 | int(telemetry)
+    return _low_first([data << 4 | (data ^ data >> 4 ^ data >> 8) & 0xF])
+
+
+def wiegand26(facility: int, card: int) -> List[int]:
+    """TX bytes for one 26-bit card read with fw/wiegand.s: even parity over the first half,
+    facility code, card number, odd parity over the second half."""
+    if not (0 <= facility <= 0xFF and 0 <= card <= 0xFFFF):
+        raise ValueError("facility codes have 8 bits and card numbers 16")
+    data = facility << 16 | card
+    ones = lambda x: bin(x).count("1")
+    first = (ones(data >> 12) & 1) << 12 | data >> 12
+    second = (data & 0xFFF) << 1 | 1 - (ones(data & 0xFFF) & 1)
+    return _low_first([first, second])
+
+
+def ps2_frame(byte: int) -> List[int]:
+    """TX bytes for one fw/ps2_device.s frame: start bit, 8 data bits, odd parity, stop bit."""
+    parity = 1 - (bin(byte & 0xFF).count("1") & 1)
+    return _low_first([1 << 10 | parity << 9 | (byte & 0xFF) << 1])
+
+
+def onewire_crc(data: Sequence[int]) -> int:
+    """The 1-Wire CRC-8 (x^8 + x^5 + x^4 + 1, LSB first) that ends ROM codes and scratchpads."""
+    crc = 0
+    for x in data:
+        for i in range(8):
+            crc = crc >> 1 ^ (0x8C if (crc ^ x >> i) & 1 else 0)
+    return crc
+
+
+def ds18b20_celsius(scratchpad: Sequence[int]) -> float:
+    """The temperature in a DS18B20 scratchpad (9 bytes); raises ValueError on a bad CRC."""
+    if len(scratchpad) != 9 or onewire_crc(scratchpad[:8]) != scratchpad[8]:
+        raise ValueError("bad scratchpad CRC")
+    raw = scratchpad[1] << 8 | scratchpad[0]
+    return (raw - 0x10000 if raw & 0x8000 else raw) / 16

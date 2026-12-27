@@ -107,6 +107,274 @@ def ws2812_decode(trace: Sequence[Tuple[int, int]], hz: float, part=WS2812_CURRE
     return frames, errors
 
 
+def dshot_decode(trace: Sequence[Tuple[int, int]], hz: float, rate: float = 600e3,
+                 tolerance: float = 0.05):
+    """DShot ESC input: decode (cycle, level) edges into 16-bit frames. The published figures are
+    nominal (a bit of 1/rate, high for 3/8 or 3/4 of it), so this holds every bit and pulse to
+    within `tolerance` of a bit time of them. Returns (frames, errors), a frame being (throttle,
+    telemetry request); a wrong checksum or bit count is an error, as an ESC drops the frame."""
+    bit = hz / rate
+    edges = [(c, v) for i, (c, v) in enumerate(trace) if i == 0 or v != trace[i - 1][1]]
+    rises = [i for i, (_, v) in enumerate(edges) if v == 1]
+    frames, bits, errors = [], [], []
+    for n, i in enumerate(rises):
+        c = edges[i][0]
+        if i + 1 == len(edges):
+            errors.append(f"{c}: the line stays high")
+            break
+        high = (edges[i + 1][0] - c) / bit
+        value = next((b for b, x in enumerate((0.375, 0.75)) if abs(high - x) <= tolerance), None)
+        if value is None:
+            errors.append(f"{c}: high for {high:.2f} of a bit")
+            value = 0
+        bits.append(value)
+        period = (edges[rises[n + 1]][0] - c) / bit if n + 1 < len(rises) else None
+        if period is not None and abs(period - 1) <= tolerance:
+            continue
+        if period is not None and period < 2:             # an ESC needs a pause to resync
+            errors.append(f"{c}: a bit of {period:.2f} bit times")
+        word = int("".join(map(str, bits)), 2)
+        data = word >> 4
+        if len(bits) != 16:
+            errors.append(f"{c}: {len(bits)} bits in a frame")
+        elif (data ^ data >> 4 ^ data >> 8) & 0xF != word & 0xF:
+            errors.append(f"{c}: wrong checksum in {word:04X}")
+        else:
+            frames.append((data >> 1, data & 1))
+        bits = []
+    return frames, errors
+
+
+def wiegand_decode(trace: Sequence[Tuple[int, int, int]], d0: int, d1: int, hz: float):
+    """Door controller with a 26-bit Wiegand input: pulses of 20-100 us, 0.2-20 ms from one to
+    the next (limits quoted from SIA AC-01), a card ending at a longer pause. Returns (cards,
+    errors), a card being (facility code, card number) with both parity bits checked."""
+    us = lambda c: c * 1e6 / hz
+    pulses, low, errors = [], {d0: None, d1: None}, []
+    for c, p, v in trace:
+        if p not in low:
+            continue
+        if v == 0:
+            if any(x is not None for x in low.values()):
+                errors.append(f"{c}: both lines low")
+            low[p] = c
+        elif low[p] is not None:
+            pulses.append((low[p], int(p == d1)))
+            if not 20 <= us(c - low[p]) <= 100:
+                errors.append(f"{low[p]}: a pulse of {us(c - low[p]):.1f} us")
+            low[p] = None
+    cards, bits = [], []
+    for i, (c, b) in enumerate(pulses):
+        bits.append(b)
+        gap = us(pulses[i + 1][0] - c) if i + 1 < len(pulses) else None
+        if gap is not None and gap < 200:
+            errors.append(f"{c}: {gap:.1f} us to the next pulse")
+        if gap is None or gap > 20_000:
+            if len(bits) != 26:
+                errors.append(f"{c}: {len(bits)} bits in a card")
+            elif sum(bits[:13]) % 2 != 0 or sum(bits[13:]) % 2 != 1:
+                errors.append(f"{c}: wrong parity")
+            else:
+                word = int("".join(map(str, bits[1:25])), 2)
+                cards.append((word >> 16, word & 0xFFFF))
+            bits = []
+    return cards, errors
+
+
+# -- PS/2 ---------------------------------------------------------------------------------
+
+
+class Ps2Host(Device):
+    """The PC side of a PS/2 port receiving from a keyboard or mouse. It takes a bit at each
+    clock fall and holds the device to the usual limits: clock low and high for 30-50 us, data
+    changing at least 5 us after the clock rises and 5-25 us before it falls. `inhibit` lists
+    (cycle, cycles) in which it holds the clock low; a frame cut off by that is dropped.
+    `after_byte` also holds the clock for that many cycles right after each frame's last fall,
+    as controllers do while they handle the byte."""
+
+    def __init__(self, clk: int, data: int, hz: float, inhibit: Sequence[Tuple[int, int]] = (),
+                 after_byte: int = 0):
+        self.clk, self.data, self.hz = clk, data, hz
+        self.inhibit, self.after_byte = list(inhibit), after_byte
+        self.received: List[int] = []
+        self.errors: List[str] = []
+
+    def attach(self, sim) -> None:
+        super().attach(sim)
+        self.prev = (sim.pad[self.clk], sim.pad[self.data])
+        self.bits: List[int] = []
+        self.fell = self.rose = self.moved = None
+        self.held_until = -1
+        self.planned = False
+
+    def _limit(self, c: int, what: str, since: Optional[int], lo: float, hi: float) -> None:
+        us = None if since is None else (c - since) * 1e6 / self.hz
+        if us is not None and not lo <= us <= hi:
+            self.errors.append(f"{c}: {what} {us:.1f} us")
+
+    def on_cycle(self, c: int) -> None:
+        if not self.planned:
+            self.planned = True
+            for at, n in self.inhibit:
+                self.sim.set_external(self.clk, 0, at)
+                self.sim.set_external(self.clk, 1, at + n)
+        clk, data = self.sim.pad[self.clk], self.sim.pad[self.data]
+        was_clk, was_data = self.prev
+        self.prev = (clk, data)
+        for at, n in self.inhibit:
+            if at <= c < at + n:
+                self.held_until = at + n
+        if c <= self.held_until:                          # our own edges, or masked ones
+            if len(self.bits) < 11:
+                self.bits = []
+            self.fell = self.rose = self.moved = None
+            if clk == 0:
+                return
+        if data != was_data:
+            if self.bits:
+                self._limit(c, "data changes after the clock rises by", self.rose, 5, 1e9)
+            self.moved = c
+        if clk == was_clk:
+            return
+        if clk == 1:
+            self._limit(c, "clock low for", self.fell, 30, 50)
+            self.rose = c
+            return
+        if self.bits:
+            self._limit(c, "clock high for", self.rose, 30, 50)
+        self._limit(c, "data set up for", self.moved, 5, 25 if self.bits else 1e9)
+        self.moved, self.fell = None, c
+        self.bits.append(data)
+        if len(self.bits) == 11:
+            byte = sum(b << i for i, b in enumerate(self.bits[1:9]))
+            if self.bits[0] != 0 or self.bits[10] != 1 or sum(self.bits[1:10]) % 2 != 1:
+                self.errors.append(f"{c}: bad frame {self.bits}")
+            else:
+                self.received.append(byte)
+            self.bits, self.rose = [], None
+            if self.after_byte:
+                self.sim.set_external(self.clk, 0, c + 1)
+                self.sim.set_external(self.clk, 1, c + 1 + self.after_byte)
+                self.held_until = c + 1 + self.after_byte
+
+    def next_event(self, c: int) -> Optional[int]:
+        later = [t for at, n in self.inhibit for t in (at, at + n) if t > c]
+        return min(later) if later else None
+
+
+# -- 1-Wire -------------------------------------------------------------------------------
+
+
+class Ds18b20(Device):
+    """A DS18B20 thermometer on a 1-Wire bus: presence pulse, Skip ROM and Read ROM, Convert T
+    and Read Scratchpad. It holds the master to the datasheet's limits and, being allowed to
+    sample a write slot anywhere from 15 to 60 us after its start, demands a steady level
+    there. `slow` picks the end of each of its own ranges: presence after 60 us or 15 us, and
+    a 0 held 15 us, the least the datasheet promises, or 45 us."""
+
+    SKIP, READ_ROM, CONVERT, READ = 0xCC, 0x33, 0x44, 0xBE
+
+    def __init__(self, dq: int, hz: float, temperature: float = 25.0, slow: bool = False,
+                 rom: Sequence[int] = (0x28, 1, 2, 3, 4, 5, 6)):
+        from fw.host import onewire_crc
+        self.dq, self.hz, self.slow = dq, hz, slow
+        raw = round(temperature * 16) & 0xFFFF
+        pad = [0x50, 0x05, 0x4B, 0x46, 0x7F, 0xFF, 0x0C, 0x10]        # 85 C until converted
+        self.pad_after = [raw & 0xFF, raw >> 8] + pad[2:]
+        self.scratch, self.rom = pad, list(rom) + [onewire_crc(rom)]
+        self.commands: List[int] = []
+        self.resets = 0
+        self.errors: List[str] = []
+
+    def attach(self, sim) -> None:
+        super().attach(sim)
+        self.level = sim.pad[self.dq]
+        self.fell = self.rose = None
+        self.mine_until = -1                              # we hold the line low until then
+        self.bits: List[int] = []
+        self.sending: List[int] = []
+        self.state = "idle"
+
+    def _us(self, us: float) -> int:
+        return round(us * self.hz / 1e6)
+
+    def _pull(self, c: int, start_us: float, us: float) -> None:
+        self.sim.set_external(self.dq, 0, c + max(1, self._us(start_us)))
+        self.sim.set_external(self.dq, 1, c + max(1, self._us(start_us)) + self._us(us))
+        self.mine_until = c + self._us(start_us) + self._us(us) + 1
+
+    def on_cycle(self, c: int) -> None:
+        level = self.sim.pad[self.dq]
+        if level == self.level:
+            return
+        self.level = level
+        if level == 0:
+            if c <= self.mine_until and self.state == "present":
+                return                                    # our own presence pulse
+            if self.rose is not None and self.state != "idle":
+                high = (c - self.rose) * 1e6 / self.hz
+                if self.state == "present" and (c - self.reset_end) * 1e6 / self.hz < 480:
+                    self.errors.append(f"{c}: a slot within 480 us of the reset")
+                elif high < 1:
+                    self.errors.append(f"{c}: recovery of {high:.2f} us")
+                if self.fell is not None and (c - self.fell) * 1e6 / self.hz < 61:
+                    self.errors.append(f"{c}: a slot of {(c - self.fell) * 1e6 / self.hz:.1f} us")
+            if self.state == "present":
+                self.state = "rom"
+            self.fell = c
+            if self.sending and self.state == "send":
+                if self.sending.pop(0) == 0:
+                    self._pull(c, 0, 45 if self.slow else 15)
+                self.sent_bit = True
+            else:
+                self.sent_bit = False
+            return
+        if self.state == "present" and c <= self.mine_until + 1 and self.fell is None:
+            self.rose = c
+            return                                        # the end of our presence pulse
+        low = (c - self.fell) * 1e6 / self.hz if self.fell is not None else 0
+        self.rose = c
+        if low >= 480:
+            self.resets += 1
+            self.reset_end, self.fell = c, None
+            self.bits, self.sending, self.state = [], [], "present"
+            self._pull(c, 60 if self.slow else 15, 240 if self.slow else 60)
+        elif self.state in ("rom", "function") and not self.sent_bit:
+            if low <= 15:
+                if low < 1:
+                    self.errors.append(f"{c}: low for {low:.2f} us")
+                self._bit(1)
+            elif 60 <= low <= 120:
+                self._bit(0)
+            else:
+                self.errors.append(f"{c}: low for {low:.1f} us, neither a 0 nor a 1")
+
+    def _bit(self, b: int) -> None:
+        from fw.host import onewire_crc
+        self.bits.append(b)
+        if len(self.bits) < 8:
+            return
+        byte = sum(x << i for i, x in enumerate(self.bits))
+        self.bits = []
+        self.commands.append(byte)
+        send = None
+        if self.state == "rom":
+            self.state = "function"
+            if byte == self.READ_ROM:
+                send = self.rom
+            elif byte != self.SKIP:
+                self.state = "idle"
+        else:
+            self.state = "idle"
+            if byte == self.CONVERT:
+                self.scratch = self.pad_after
+            elif byte == self.READ:
+                send = self.scratch + [onewire_crc(self.scratch)]
+        if send:
+            self.sending = [x >> i & 1 for x in send for i in range(8)]
+            self.state = "send"
+
+
 # -- SPI ----------------------------------------------------------------------------------
 
 

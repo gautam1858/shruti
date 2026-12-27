@@ -1,0 +1,28 @@
+# Contract for onewire.s built with RESET=1: any byte gives one reset pulse of 84P, a presence
+# sample 11P after the release, and 84P with the line released.
+program: onewire.s
+defines: {RESET: 1}
+assume:
+  P: {min: 6, max: 49000}          # the whole reset stays within the counter's 2^23 cycles
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 1}
+  lines:
+    B0:
+      idle: 1
+      waveform:
+        - {from: 0, to: "84*P", level: 0}
+        - {from: "84*P", to: "168*P", level: 1}
+  frames:
+    for_each: tx_fifo
+    start: {within: 6}
+    length: "168*P"
+  samples: {pin: B0, at: "95*P - 2"}
+bounds: {frames: 2}
+induction:
+  loop: top
+  slots: []
+  now: ["T-73*P", "T"]

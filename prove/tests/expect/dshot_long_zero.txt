@@ -1,0 +1,8 @@
+dshot.s, P = 84, word 0x82C6
+broken: a 0 is high for half a bit, not 3/8
+contract violated
+
+cycle 8, 10 cycles per column
+B1 want ~~~~~~\__/~~\____/~~\____/~~\____/~~~\____/~~\____/~~~~~\_/~~\__
+B1 got  ~~~~~~~~\_/~~~\____/~~~\____/~~~~\____/~~~\____/~~~\_____/~~~~~~
+              ^ cycle 68: want 0, got 1
