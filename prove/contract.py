@@ -61,6 +61,7 @@ class Contract:
     waveform: List[Dict[str, Any]]
     frames_bound: int
     induction: Optional[Dict[str, Any]] = None
+    defines: Dict[str, int] = field(default_factory=dict)   # the build this contract is for
 
     def with_P_range(self, lo: int, hi: int) -> "Contract":
         c = Contract(**{**self.__dict__})
@@ -99,6 +100,7 @@ def load_contract(path) -> Contract:
             waveform=list(fr["waveform"]),
             frames_bound=int(raw.get("bounds", {}).get("frames", len(a["tx_fifo"]))),
             induction=raw.get("induction"),
+            defines={k: int(v) for k, v in (raw.get("defines") or {}).items()},
         )
     except KeyError as e:
         raise ContractError(f"{path}: missing key {e}") from None

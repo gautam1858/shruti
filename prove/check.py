@@ -165,7 +165,7 @@ class Outcome:
 def prove(c: Contract, words: Optional[List[int]] = None, P_range=None) -> Outcome:
     t0 = time.perf_counter()
     if words is None:
-        words = assemble(c.program.read_text(), str(c.program))
+        words = assemble(c.program.read_text(), str(c.program), c.defines)
     lo, hi = P_range or (c.P_min, c.P_max)
     P = z3.Int("P")
     bytes_ = [Byte(z3.BitVec(f["data"], 8), z3.Int(f["at"])) for f in c.fifo[: c.frames_bound]]
@@ -264,7 +264,7 @@ def prove_file(program_path, contract_path=None, P_range=None) -> Outcome:
     from .contract import contract_for
     cpath = Path(contract_path) if contract_path else contract_for(program_path)
     c = load_contract(cpath)
-    words = assemble(Path(program_path).read_text(), str(program_path))
+    words = assemble(Path(program_path).read_text(), str(program_path), c.defines)
     return prove(c, words, P_range)
 
 
@@ -328,7 +328,7 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
     from asm import Assembler
     t0 = time.perf_counter()
     src = source if source is not None else c.program.read_text()
-    a = Assembler()
+    a = Assembler(c.defines)
     words = a.assemble(src, str(c.program))
     loop = a.labels[c.induction["loop"]]
     lo, hi = P_range or (c.P_min, c.P_max)
@@ -362,6 +362,7 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
     base = check(assume + defs, res, [prop, inv])
     if res.reason != "stop_at":
         base = f"fails: the loop head is not reached again ({res.reason})"
+    head = res.final["concrete"]              # shift directions, X, Y, ... at the loop head
 
     # induction step
     T0, now0, prev = z3.Int("T0"), z3.Int("now0"), z3.Bool("prev_level")
@@ -372,7 +373,7 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
         level = prev if lv == "any" else z3.BoolVal(bool(lv))
         slots.append((eval_expr(t_expr, env, nolv), c.pin, level))
     b1 = Byte(z3.BitVec("d1", 8), z3.Int("a1"))
-    init = dict(pc=loop, now=now0, T=T0, slots=slots, osr_count=8)
+    init = dict(pc=loop, now=now0, T=T0, slots=slots, concrete=head)
     res = SymExec(words, P, [b1], cfg=c.cfg, init=init, stop_at=(loop, 2)).run()
     nlo, nhi = (eval_expr(e, env, nolv) for e in c.induction["now"])
     assume = base_assume + [now0 >= nlo, now0 <= nhi]
@@ -384,5 +385,8 @@ def prove_unbounded(c: Contract, source: Optional[str] = None,
     step = check(assume + defs, res, [prop, inv])
     if res.reason != "stop_at":
         step = f"fails: the loop head is not reached again ({res.reason})"
+    elif res.final["concrete"] != head:
+        changed = [k for k, v in head.items() if res.final["concrete"][k] != v]
+        step = f"fails: {', '.join(changed)} at the loop head differ from the base case"
     return InductionOutcome(base == "holds" and step == "holds", time.perf_counter() - t0,
                             (lo, hi), base, step)

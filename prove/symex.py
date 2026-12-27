@@ -152,6 +152,11 @@ class _State:
     steps: int = 0
 
 
+# State that is concrete on every path: an induction step must start from the values the base
+# case reaches at the loop head and return to the same ones.
+CONCRETE = ("cfg", "X", "Y", "P_override", "osr_count", "isr_count", "od")
+
+
 class SymExec:
     def __init__(self, program: Sequence[int], P: z3.ArithRef, tx: Sequence[Byte],
                  cfg: Optional[Dict[str, int]] = None, max_steps: int = 4000,
@@ -175,6 +180,11 @@ class SymExec:
             s.now = init.get("now", s.now)
             s.T = init.get("T", s.T)
             s.osr_count = init.get("osr_count", s.osr_count)
+            for name, value in init.get("concrete", {}).items():
+                setattr(s, name, copy.deepcopy(value))
+            s.osr = init.get("osr", s.osr)
+            s.isr = list(init.get("isr", s.isr))
+            s.events = list(init.get("events", []))        # drives that have already fired
             for fire, pin, level in init.get("slots", []):
                 s.slots[s.slots.index(None)] = fire
                 s.seq += 1
@@ -240,7 +250,8 @@ class SymExec:
 
     def _end(self, s: _State, reason: str) -> SymResult:
         final = dict(pc=s.pc, now=s.now, T=s.T, slots=list(s.slots), osr_count=s.osr_count,
-                     X=s.X, Y=s.Y, isr_count=s.isr_count)
+                     X=s.X, Y=s.Y, isr_count=s.isr_count, osr=s.osr, isr=list(s.isr),
+                     concrete=copy.deepcopy({k: getattr(s, k) for k in CONCRETE}))
         return SymResult(s.events, s.obl, s.pc, s.steps, s.now, list(s.path), list(s.pushed),
                          list(s.sync_set), list(s.deferred), final, reason)
 
