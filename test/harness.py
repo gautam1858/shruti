@@ -34,6 +34,32 @@ EAR_MARGIN_K = 0xD0                 # class k's margin at 0xD0 + k
 WRITE_LATENCY = 4
 
 
+class LivePeer:
+    """Runs a peer model from fw/peers.py against the chip's own pads: each tick the model
+    sees the pad levels, and the levels it sets are applied to the pads on the cycle it asks
+    for, as they are in the ISS."""
+
+    def __init__(self, chip, device):
+        self.chip, self.device = chip, device
+        self.pad = [1] * 13
+        self.trace = []                            # (tick, pin, level) changes
+        device.attach(self)
+        chip.probe = self.step
+
+    def set_external(self, pin, level, at):
+        assert at > self.chip.k, "a peer can only change the future"
+        self.chip.stim.setdefault(at, []).append((pin, level))
+
+    def step(self):
+        now = int(self.chip.dut.uio_in.value)
+        for p in range(8):
+            level = now >> p & 1
+            if level != self.pad[p]:
+                self.pad[p] = level
+                self.trace.append((self.chip.k, p, level))
+        self.device.on_cycle(self.chip.k)
+
+
 class Chip:
     def __init__(self, dut, half=4):
         self.dut = dut
@@ -151,6 +177,21 @@ class Chip:
             await self.write(EM_BASE[em] + CFG_OUT, [out, inn])
         for b in tx:
             await self.write(EM_BASE[em] + TXPORT, [b])
+
+    async def exchange(self, em, tx, rx_per_tx, timeout=200_000):
+        """Feed a running program and collect its answers as a host would, over SPI: `tx` is a
+        list of byte groups that each give `rx_per_tx` bytes back. At most two groups are in
+        flight, so the 4-byte FIFOs never overflow."""
+        got, sent, limit = [], 0, self.k + timeout
+        while len(got) < rx_per_tx * len(tx):
+            assert self.k < limit, f"timeout with {len(got)} bytes back"
+            if sent < len(tx) and sent - len(got) // rx_per_tx < 2:
+                for b in tx[sent]:
+                    await self.write(EM_BASE[em] + TXPORT, [b])
+                sent += 1
+            elif (await self.read_reg(em, RXCNT)) >= rx_per_tx:
+                got += await self.read(EM_BASE[em] + RXPORT, rx_per_tx)
+        return got
 
     async def start(self, mask):
         """Start the EMs in `mask` in the same cycle; return that cycle (ISS cycle 0)."""

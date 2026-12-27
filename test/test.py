@@ -10,11 +10,12 @@ import random
 import cocotb
 
 from harness import (CFG_OUT, CTRL, EM_BASE, FILTER, FLAGS, GATES, ID, P_LO, RUN_ALL, RXPORT,
-                     SYNC, TXPORT, Chip)
+                     SYNC, TXPORT, Chip, LivePeer)
 import randprog
 
 import fw
-from fw.peers import uart_decode
+from fw.host import i2c_decode, i2c_encode, i2c_steps, spi_burst
+from fw.peers import I2cRegisters, SpiSlave, i2c_timing, uart_decode, ws2812_decode
 from iss import Sim
 
 
@@ -79,6 +80,75 @@ async def uart_tx_out_of_a_pin(dut):
     for B in ([16, 50] if not GATES else [16]):
         await chip.reset()
         await run_uart_tx(chip, B, [rng.randrange(256) for _ in range(6)])
+
+
+# -- firmware against live peers: the models from fw/peers.py on the chip's own pads ---------
+
+@cocotb.test()
+async def i2c_register_reads_with_a_live_target(dut):
+    """fw/i2c_master_rw.s writes registers, then reads them back after a repeated START, from
+    a target that stretches the clock. The host feeds the steps over SPI."""
+    chip = await new_chip(dut)
+    transfers = [(0x50, [0x10, 0xA5, 0x3C]), (0x50, [0x10]), (0x50, 3)]
+    for fast, P, stretch in ([(1, 65, 0), (0, 100, 150)] if not GATES else [(1, 65, 40)]):
+        await chip.reset()
+        await chip.setup_em(0, fw.load("i2c_master_rw", FAST=fast), P=P)
+        target = I2cRegisters(2, 3, stretch=stretch)
+        peer = LivePeer(chip, target)
+        third = target.regs[0x12]
+        await chip.start(0b01)
+        tx = i2c_encode(i2c_steps(transfers))
+        rx = await chip.exchange(0, [tx[i: i + 2] for i in range(0, len(tx), 2)], 2)
+        got = i2c_decode(transfers, rx)
+        assert got[2] == {"acks": [True], "data": [0xA5, 0x3C, third]}, got
+        assert all(all(t["acks"]) for t in got) and target.regs[0x10:0x12] == [0xA5, 0x3C]
+        assert target.log.count("START") == 3 and target.log[-2:] == ["NACK", "STOP"]
+        t = i2c_timing(peer.trace, 2, 3)
+        assert t["low"] >= P and t["high"] >= P >> fast, t
+        assert (await chip.read_reg(0, FLAGS)) == 0, "no LATE, OVF or UNF"
+        chip.probe = None
+
+
+@cocotb.test()
+async def spi_bursts_with_a_live_slave(dut):
+    """fw/spi_master.s with BURST = 1 reads a flash ID (command, then three bytes, in one
+    select) and sends a second, longer select."""
+    chip = await new_chip(dut)
+    groups = [[0x9F, 0, 0, 0], [0x03, 0x12, 0x34, 0x56, 0, 0]]
+    replies = [0xFF, 0xEF, 0x40, 0x18, 1, 2, 3, 4, 0xDE, 0xAD]
+    for mode in ((0, 1, 2, 3) if not GATES else (0,)):
+        await chip.reset()
+        await chip.setup_em(0, fw.load("spi_master", BURST=1, CPOL=mode >> 1, CPHA=mode & 1), P=5)
+        if mode >> 1:                               # the bus idles with SCK high
+            assert chip.ext >> 3 & 1
+        slave = SpiSlave(3, 1, 2, 0, responses=list(replies), mode=mode)
+        LivePeer(chip, slave)
+        await chip.start(0b01)
+        tx = [b for g in groups for b in spi_burst(g)]
+        rx = await chip.exchange(0, [tx[i: i + 2] for i in range(0, len(tx), 2)], 1)
+        await chip.ticks(40)
+        assert rx == replies and slave.transfers == groups, (mode, rx, slave.transfers)
+        assert slave.errors == [] and (await chip.read_reg(0, FLAGS)) == 0
+        chip.probe = None
+
+
+@cocotb.test()
+async def ws2812_frame_meets_the_datasheet(dut):
+    """fw/ws2812.s, written after the RTL was finished, at 50 MHz: every pulse of a frame is
+    within the WS2812B limits while the host keeps the FIFO fed over SPI."""
+    chip = await new_chip(dut)
+    P, rng = 16, random.Random(12)
+    data = [rng.randrange(256) for _ in range(24 if not GATES else 6)]
+    await chip.setup_em(0, fw.load("ws2812"), P=P, tx=data[:4])
+    start = await chip.start(0b01)
+    for i, b in enumerate(data[4:]):                # one byte leaves the FIFO every 32P
+        await chip.ticks(max(0, start + 32 * P * (i + 1) - chip.k))
+        await chip.write(EM_BASE[0] + TXPORT, [b])
+    end = start + 32 * P * (len(data) + 1)
+    await chip.ticks(end - chip.k)
+    frames, errors = ws2812_decode([(c, v) for c, _, v in chip.pad_trace(start, end, pins=[1])], 50e6)
+    assert frames == [data] and errors == [], (frames, errors)
+    assert (await chip.read_reg(0, FLAGS)) == 0
 
 
 # -- Event Machines against the ISS --------------------------------------------------------
