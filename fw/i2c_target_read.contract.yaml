@@ -1,0 +1,24 @@
+# Contract for i2c_target_read.s: the bytes a master reads from the target, any number of them in
+# any number of transactions. It runs on one engine while i2c_target.s, on the other, has the
+# same two pins; what that program guarantees in its own contract is assumed here.
+program: i2c_target_read.s
+kind: i2c_target_read
+beside: i2c_target.contract.yaml
+cuts: {top: top, more: more}     # where the proof is cut
+assume:                          # core clock cycles at the pins (P is not used)
+  pins: {scl: B2, sda: B3}
+  scl_high: 4                    # SCL high, at least
+  scl_low: 12                    # SCL low, at least; both programs may stretch it
+  # The host writes the first byte once it has a read address from the other engine, and only
+  # then answers that address (0x00). It answers every byte sent here with 0xFF. It writes
+  # another byte, at any time, only if the master ACKs. The master reads whole bytes, ends with
+  # a NACK, and has SDA right while SCL is high in each ninth clock.
+guarantee:
+  never: [LATE, UNF, HALT]
+  # Every bit is on SDA before SCL rises and stays until it falls. SDA is let go for each ninth
+  # clock, and the master's answer, 0 or 1, goes to the RX FIFO. This engine takes SDA only after
+  # the other one has let go of it.
+  data_out: 11                   # SCL falling to the next bit on SDA, at most
+  hold: 4                        # an ACK's fall to SCL held until the next byte is here, at most
+  data_setup: 16                 # that byte's first bit on SDA to SCL released, at least
+  ready: 6                       # a NACK's rise to ready for the next first byte, at most

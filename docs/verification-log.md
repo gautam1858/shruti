@@ -252,12 +252,23 @@ Firmware and proofs added on 27 Dec, each bug planted alone in the program. "Bus
 | `spi_slave.s` | LSB first; a bit one cycle late; MOSI read after the edge; seven bits; wrong clock edge | not run | caught |
 | | A missed deselect; MISO never released; MISO driven while waiting for CS | not run | caught |
 | | Answers without a reply; a late reply cuts into the select in progress | not run | caught |
-| `i2c_target_read.s` | Bits inverted, ACK clock not released, data under the other engine's release, NACK taken as ACK, clock not held, LSB first | all 6 caught | no contract yet |
+| `i2c_target_read.s` | Bits inverted, ACK clock not released, data under the other engine's release, NACK taken as ACK, clock not held, LSB first | all 6 caught | see below |
 
 `shruti teach` (27 Dec): 18 bugs planted one at a time in the recording reader, the retraining and the SPI writes that load the Ear. The first version of `ear/tests/test_teach.py` caught 14. It missed windows with too few edges let through, the replaced class still trained, the held-out score taken on training windows, and the sign of a negative floor lost; after four additions it catches all 18. Two mistakes were found by running the taught weights on fresh data and on the RTL: the confidence margins were set on recordings at other bit timings only, so the Ear was never confident at the two fastest (they are now set on the end of every recording trained on, and the report is file by file), and a line that falls just before the first bit spoils the first window (a limit of the features, now in the README).
 
 Changing an engine's program (27 Dec): 15 bugs planted one at a time in the writes, the wait and the checks of `shruti.load.swap`, in the Search ROM code and in the one-slot build of `onewire.s`. All 15 are caught by `fw/tests/test_program_swap.py` or `prove/tests/test_load.py`; two of them made the search run for ever, which the tests now stop. `test/test_protocols.py::one_engine_three_programs` passes on the RTL and, for the first 8 bits of a search, on the routed netlist.
 
 SPI slave contract (27 Dec): the first version claimed that MISO stays released for all of an ignored select and allowed 8 cycles between selects. The proof passed because nothing in it checked the release against the next select. Random selects on the ISS, held to the same contract, showed MISO still driven in the first cycle of the next select with CPHA = 1. The check was added, the proof then failed at 8, and the contract now asks for 9.
+
+I2C target contracts (27 Dec): the first version of the proof passed, and was wrong in three ways and the contract in one. Each was found by changing the program or a limit and comparing the verdict with random masters on the ISS held to the same contract; a change that is proved but breaks on the ISS is a hole.
+
+| Hole | Found by | Fix |
+| --- | --- | --- |
+| A SYNC flag had a latest time but no earliest: a program that reports a START before there is one was proved | the first `WAIT` removed | flags are checked from both sides |
+| The master's ninth clock was assumed to come after everything the target does to SCL, which hid a hold that starts too late | SCL high for 3 cycles instead of 4 | SCL is only assumed not to rise while the target holds it, and a target that never lets go fails |
+| The random master never moved SDA in the cycle SCL falls, so the ISS missed bugs that the proof refused | eleven bugs in the polling loops refused but not confirmed | it does so half of the time |
+| The first byte to send was assumed to be written after the address's last clock, but the host has the address before that clock falls | a `WAIT scl, rise` removed from `i2c_target_read.s` | the contract lets a quick host write earlier |
+
+After the fixes no change is both proved and broken. Of 162 one-instruction changes to `i2c_target.s` 3 are proved, each a delay changed within the contract's limits, and of 84 to `i2c_target_read.s` 6 are, none of which changes what the bus or the host sees beyond those limits. The rest are refused. The same changes were tried again under looser limits and a slower master, with the same result. Every limit in both contracts is needed: one cycle less, or more for the data setup time, is refused. The receiving program's SCL-low limit is a cycle stricter than the ISS needs.
 
 The three live-peer tests on the RTL (`test/test.py`) were each run once against a broken program: no wait for a stretched clock, CS always released, and a low time an eighth as long. Each failed. So did the five in `test/test_protocols.py`: LSB first (DShot), no gap (Wiegand), no report of a cut-off frame (PS/2), reversed input bits (1-Wire) and a clock not held (I2C reads).

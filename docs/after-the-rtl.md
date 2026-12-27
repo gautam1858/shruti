@@ -9,7 +9,7 @@ The Verilog in `src/` has not changed since commit 733f9ab. Everything on this p
 | Wiegand card reader | `wiegand.s` | 15 | P = 4..65,535 | door controller: pulse and gap limits, both parity bits | yes, time scaled |
 | PS/2 keyboard or mouse | `ps2_device.s` | 22 | P = 24..65,535, while the PC leaves the clock alone | PC: clock and data limits, and taking the clock at any moment | yes, time scaled |
 | 1-Wire master, with Search ROM | `onewire.s` | 18 for bytes, 18 for single bits, 19 for resets: on both engines, or on one that the host reloads | P = 30..65,535; resets P = 6..49,000 | DS18B20 thermometer at both ends of its own timing ranges | yes, time scaled |
-| I2C target that can be read | `i2c_target_read.s` beside `i2c_target.s` | 23 and 32, one engine each | not yet | I2C master reading registers after a repeated START | yes |
+| I2C target that can be read | `i2c_target_read.s` beside `i2c_target.s` | 23 and 32, one engine each | any master with SCL high for 4 cycles and low for 12; P is not used | I2C master reading registers after a repeated START | yes |
 
 "Time scaled" means that P and the device model's clock are both smaller by the same factor (10 for 1-Wire and PS/2, 125 for Wiegand), so the simulation ends in seconds; all ratios and limits are the real ones. Nothing here has run on a real device yet. The right P for a given core clock comes from the same limits: `python -m shruti solve fw/ws2812.s --mhz 60`.
 

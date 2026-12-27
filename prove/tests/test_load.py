@@ -14,7 +14,7 @@ FW = Path(__file__).parents[2] / "fw"
 
 @pytest.mark.parametrize("name,P,defines", [
     ("uart_tx", 434, {}), ("uart_rx", 434, {}), ("onewire", 300, {}),
-    ("spi_slave", 0, {"CPOL": 1, "CPHA": 1}),
+    ("spi_slave", 0, {"CPOL": 1, "CPHA": 1}), ("i2c_target", 0, {}), ("i2c_target_read", 0, {}),
     ("spi_master", 5, {"CPOL": 1, "CPHA": 0, "BURST": 1}), ("i2c_master_rw", 83, {"FAST": 1})])
 def test_a_proved_build_is_turned_into_spi_writes(name, P, defines):
     writes, out = plan(FW / f"{name}.s", P, 1, defines)
@@ -31,7 +31,7 @@ def test_a_proved_build_is_turned_into_spi_writes(name, P, defines):
 
 @pytest.mark.parametrize("name,P,defines,why", [
     ("uart_tx", 7, {}, "outside the proved range 8..65535"),
-    ("i2c_target", 10, {}, "has no contract"),
+    ("i2c_target", 0, {"ROW": 1}, "does not cover this build"),
     ("glitch", 10, {}, "has no contract"),
     ("uart_tx", 434, {"ROW": 1}, "does not cover this build"),
     ("onewire", 300, {"RESET": 1}, "does not cover this build"),

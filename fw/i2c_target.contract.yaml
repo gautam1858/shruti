@@ -1,0 +1,26 @@
+# Contract for i2c_target.s: a target that hands every byte to the host and answers as told.
+# Any number of transactions of any length, with STOPs and repeated STARTs, from an idle bus.
+program: i2c_target.s
+kind: i2c_target
+cuts: {idle: idle, byte: byte, low: b7lo, high: b7hi, rest: rest}   # where the proof is cut
+assume:                          # the master, in core clock cycles at the pins (P is not used)
+  pins: {scl: B2, sda: B3}
+  scl_high: 4                    # SCL high, at least
+  scl_low: 11                    # SCL low, at least; the target may stretch it
+  start_hold: 3                  # START (SDA falls) to SCL falling, at least
+  setup: 3                       # SCL rising to a STOP or a repeated START, at least
+                                 # (and, when the program starts in the middle of a transaction
+                                 # that is not its own, SDA falling to SCL rising)
+  bus_free: 5                    # STOP to the next START, at least
+  # SDA is right from the cycle SCL rises until it falls: no setup and no hold time is needed.
+  # A STOP or a repeated START comes only between bytes: a master that stops in the middle of one
+  # is not covered.
+  # The host takes every byte out of the RX FIFO, and answers it at any time, or ahead.
+guarantee:
+  never: [LATE, UNF, HALT]
+  # Each byte reaches the RX FIFO once, in order. After its last clock SCL is held low until the
+  # host's answer; the answer is on SDA for the whole ninth clock, and SDA is free otherwise.
+  hold: 4                        # SCL falling after the eighth bit to SCL held, at most
+  data_setup: 16                 # answer on SDA to SCL released, at least
+  release: 10                    # ninth clock's fall to SDA released, at most
+  flag: 8                        # START or STOP to its SYNC flag (2 or 3), at most

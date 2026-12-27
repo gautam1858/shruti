@@ -40,7 +40,7 @@ clk:    WAIT  scl, rise
         PUSH  block
         JMP   HIGH sda, top      ; NACK: done
         WAIT  scl, fall
-        OUT   scl, 0 @T+2        ; hold SCL until the next byte is here
+more:   OUT   scl, 0 @T+2        ; hold SCL until the next byte is here
         PULL  block
         ADDT  2, now
         OUT   sda, OSR @T+4      ; after engine 0's release here too

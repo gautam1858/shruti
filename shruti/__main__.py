@@ -46,7 +46,7 @@ def main(argv=None) -> int:
     ld = sub.add_parser("load", help="prove a program, then print the SPI writes that load it")
     ld.add_argument("program")
     speed = ld.add_mutually_exclusive_group()
-    speed.add_argument("--P", type=int, help="the program's P, in cycles (not for spi_slave.s)")
+    speed.add_argument("--P", type=int, help="the program's P, in cycles (not for spi_slave.s and the I2C target)")
     speed.add_argument("--mhz", help="core clock: choose P from the device's limits, as solve does")
     ld.add_argument("--em", type=int, choices=(0, 1), default=0, help="Event Machine")
     ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
@@ -116,6 +116,15 @@ def main(argv=None) -> int:
                 print(out.report(), flush=True)
                 ok = ok and out.proved
             return 0 if ok else 1
+        if kind in ("i2c_target", "i2c_target_read"):
+            if kind == "i2c_target":
+                from prove.i2c_target import load_target as load_k, prove_target as prove_k
+            else:
+                from prove.i2c_target_read import load_read as load_k, prove_read as prove_k
+            print(f"{a.program} against {cpath}:")
+            out = prove_k(load_k(cpath), Path(a.program).read_text())
+            print(out.report())
+            return 0 if out.proved else 1
         if kind in ("receiver", "spi_master", "i2c_master"):
             if kind == "receiver":
                 from prove.reactive import load_receiver as load_k, prove_receiver as prove_k

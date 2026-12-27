@@ -52,6 +52,14 @@ def _builds(program: Path, cpath: Path):
         from prove.spi import mode_defines
         c = load_slave(cpath)
         builds = [(mode_defines(m), lambda m=m: prove_slave(c, text, m)) for m in c.modes]
+    elif kind == "i2c_target":
+        from prove.i2c_target import load_target, prove_target
+        c = load_target(cpath)
+        builds = [({}, lambda: prove_target(c, text))]
+    elif kind == "i2c_target_read":
+        from prove.i2c_target_read import load_read, prove_read
+        c = load_read(cpath)
+        builds = [({}, lambda: prove_read(c, text))]
     elif kind in ("i2c_master", "i2c_steps"):
         if kind == "i2c_master":
             from prove.i2c import load_i2c as load_k, prove_i2c as prove_k
