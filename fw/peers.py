@@ -650,14 +650,16 @@ def i2c_conditions(trace: Sequence[Tuple[int, int, int]], scl: int, sda: int) ->
 
 
 class I2cMaster(Device):
-    """I2C master writer as a peer model, on open-drain SCL/SDA driven through the external
+    """I2C master as a peer model, on open-drain SCL/SDA driven through the external
     levels, so a target pulling a line low wins. Sends each transaction (address byte, then
     data bytes), reads the ACK of each byte, stops a transaction at its first NACK, and ends
     with a STOP, or with a repeated START when `repeated` is set and another transaction
     follows. SCL is low for `low` cycles and high for `high` cycles; after releasing SCL it
     waits until the pad is high (clock stretching). SDA changes `hold` cycles after each SCL
     fall (0 is allowed: both lines change in the same cycle). `acks` records, per transaction,
-    the SDA level of each ACK clock (0 = ACK)."""
+    the SDA level of each ACK clock (0 = ACK) of the bytes sent. An entry of None instead of a
+    byte reads one: the master ACKs it unless it is the transaction's last entry. `reads`
+    records the bytes read, per transaction."""
 
     def __init__(self, scl: int, sda: int, transactions: Sequence[Sequence[int]], low: int,
                  high: int, hold: int = 8, start: int = 20, gap: int = 200,
@@ -667,6 +669,7 @@ class I2cMaster(Device):
         self.low, self.high, self.hold = low, high, hold
         self.start, self.gap, self.repeated = start, gap, repeated
         self.acks: List[List[int]] = []
+        self.reads: List[List[int]] = []
         self.done: Optional[int] = None
 
     def attach(self, sim) -> None:
@@ -700,13 +703,22 @@ class I2cMaster(Device):
             self._drive(self.sda, 0, self.now + 1)            # START (SCL is high)
             yield self.now + self.high
             acks: List[int] = []
-            for byte in data:
+            reads: List[int] = []
+            for i, byte in enumerate(data):
+                if byte is None:
+                    value = 0
+                    for _ in range(8):
+                        value = value << 1 | (yield from self._clock(1))
+                    reads.append(value)
+                    yield from self._clock(int(i == len(data) - 1))
+                    continue
                 for j in range(8):
                     yield from self._clock((byte >> (7 - j)) & 1)
                 acks.append((yield from self._clock(1)))      # release SDA for the ACK
                 if acks[-1]:
                     break
             self.acks.append(acks)
+            self.reads.append(reads)
             if self.repeated and k + 1 < n:                   # repeated START next
                 yield from self._clock(1)
                 continue
