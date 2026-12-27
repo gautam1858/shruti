@@ -59,17 +59,18 @@ def main(argv=None) -> int:
                 from prove.spi import mode_defines
                 c = load_k(cpath)
                 ok = True
-                for m in c.modes:
-                    d = mode_defines(m) if c.modes != [0] else {}
-                    out = prove_k(c, assemble(text, a.program, d), mode=m)
-                    print(out.report())
-                    ok = ok and out.proved
+                for b in c.bursts:
+                    for m in c.modes:
+                        d = mode_defines(m, b) if c.modes != [0] or b else {}
+                        out = prove_k(c, assemble(text, a.program, d), mode=m, burst=b)
+                        print(out.report())
+                        ok = ok and out.proved
                 return 0 if ok else 1
             out = prove_k(load_k(cpath), assemble(text, a.program))
             print(out.report())
             return 0 if out.proved else 1
         c = load_contract(cpath)
-        words = assemble(Path(a.program).read_text(), a.program)
+        words = assemble(Path(a.program).read_text(), a.program, c.defines)
         out = prove(c, words)
     except (AsmError, ContractError, Unsupported, FileNotFoundError) as e:
         print(f"shruti prove: {e}", file=sys.stderr)

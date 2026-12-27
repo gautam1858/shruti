@@ -7,8 +7,10 @@ import pytest
 
 import fw
 from asm import assemble
-from fw.peers import (I2cMaster, I2cSlave, OpenDrainBus, SpiSlave, i2c_conditions, i2c_timing,
-                      uart_decode, uart_stimulus)
+from fw.host import i2c_decode, i2c_encode, i2c_steps, spi_burst
+from fw.peers import (WS2812_CURRENT, WS2812_ORIGINAL, I2cMaster, I2cRegisters, I2cSlave,
+                      OpenDrainBus, SpiSlave, i2c_conditions,
+                      i2c_timing, uart_decode, uart_stimulus, ws2812_decode)
 from iss import Sim, simulate
 
 UART_B = [16, 50, 434, 5208]            # 3.125 Mbaud, 1 Mbaud, 115200, 9600 at 50 MHz
@@ -255,6 +257,39 @@ def test_spi_master_cs_high_time_between_bytes():
     cs = res.pin_trace(CS)
     highs = [b[0] - a[0] for a, b in zip(cs, cs[1:]) if a[1] == 1]
     assert highs and min(highs) >= P
+
+
+def run_burst(mode, P, groups, replies=(), late=0, words=None):
+    """Send each group of bytes in one select; `late` spaces the host's FIFO writes out."""
+    tx = [b for g in groups for b in spi_burst(g)]
+    slave = SpiSlave(SCK, MOSI, MISO, CS, responses=list(replies), mode=mode)
+    words = words or fw.load("spi_master", BURST=1, CPOL=mode >> 1, CPHA=mode & 1)
+    res = Sim([words], P=[P], devices=[slave],
+              host_tx=[[(i * late, b) for i, b in enumerate(tx)]]).run(
+                  len(tx) * (late + 12 * P) + 1000)
+    return slave, res
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2, 3])
+@pytest.mark.parametrize("P,late", [(5, 0), (25, 0), (25, 3000)])
+def test_spi_master_bursts(mode, P, late):
+    """Any number of bytes per select, full duplex, also with a host too slow to keep up."""
+    rng = random.Random(16 * P + mode)
+    groups = [[rng.randrange(256) for _ in range(n)] for n in (1, 5, 2, 16)]
+    back = [rng.randrange(256) for _ in range(24)]
+    slave, res = run_burst(mode, P, groups, back, late)
+    assert slave.transfers == groups
+    assert res.host_rx[0] == back
+    assert slave.errors == [] and not res.ems[0].LATE
+    cs = res.pin_trace(CS)
+    assert min(b[0] - a[0] for a, b in zip(cs[1:], cs[2:]) if a[1] == 1) >= P
+
+
+def test_spi_burst_reads_a_flash_id():
+    """JEDEC ID read, the first thing most hosts ask a flash chip: command 0x9F, then three
+    bytes back in the same select."""
+    slave, res = run_burst(0, 5, [[0x9F, 0, 0, 0]], [0xFF, 0xEF, 0x40, 0x18])
+    assert slave.transfers == [[0x9F, 0, 0, 0]] and res.host_rx[0][1:] == [0xEF, 0x40, 0x18]
 
 
 # -- I2C master ---------------------------------------------------------------------------

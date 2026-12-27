@@ -1,7 +1,8 @@
-# Contract for spi_master.s: modes 0-3, MSB first, one byte per chip select.
+# Contract for spi_master.s: modes 0-3, MSB first, one byte per chip select or bursts.
 program: spi_master.s
 kind: spi_master
 modes: [0, 1, 2, 3]              # each proved on the program built with CPOL, CPHA
+burst: [0, 1]                    # and with BURST: CS after each byte is the host's choice
 assume:
   P: {min: 5, max: 65535}          # half the SCK period in cycles, written by the host
   pins: {cs: B0, mosi: B1, miso: B2, sck: B3}
