@@ -38,6 +38,14 @@ def main(argv=None) -> int:
         cpath = Path(a.contract) if a.contract else contract_for(a.program)
         import yaml
         kind = (yaml.safe_load(cpath.read_text()) or {}).get("kind")
+        if kind == "i2c_steps":
+            from prove.i2c_steps import load_steps, prove_steps
+            c = load_steps(cpath)
+            print(f"{a.program} against {cpath}:")
+            outs = [prove_steps(c, Path(a.program).read_text(), mode=m.name) for m in c.modes]
+            for out in outs:
+                print(out.report())
+            return 0 if all(out.proved for out in outs) else 1
         if kind in ("receiver", "spi_master", "i2c_master"):
             if kind == "receiver":
                 from prove.reactive import load_receiver as load_k, prove_receiver as prove_k

@@ -359,6 +359,101 @@ def test_i2c_clock_stretching():
     assert t["high"] >= P                   # no SCL high pulse is cut short by the stretch
 
 
+RW_BUGS = {     # planted bugs in i2c_master_rw.s (old, new)
+    "SCL released before SDA changes": ("        ADDT  P\n        JMP   HIGH scl, up", "        JMP   HIGH scl, up"),
+    "no wait for a stretched clock": ("        WAIT  scl, rise          ; clock stretching: T := SCL seen rising\n", ""),
+    "LSB first": ("SHIFT out, msb, 16", "SHIFT out, lsb, 16"),
+}
+
+
+def run_rw(transfers, P=100, fast=0, words=None, late=0, **target):
+    t = I2cRegisters(SCL, SDA, **target)
+    tx = i2c_encode(i2c_steps(transfers))
+    res = Sim([words or fw.load("i2c_master_rw", FAST=fast)], P=[P], devices=[t],
+              host_tx=[[(i * late, b) for i, b in enumerate(tx)]]).run(
+                  len(tx) * (4 * (3 * P + t.stretch) + late) + 1000)
+    done = len(res.host_rx[0]) == len(tx)
+    return t, res, i2c_decode(transfers, res.host_rx[0]) if done else None
+
+
+def rw_ok(transfers, **kw):
+    """Run the transfers and check them against what a target with registers must do."""
+    t, res, got = run_rw(transfers, **kw)
+    regs = I2cRegisters(SCL, SDA).regs
+    ptr, want, log = 0, [], []
+    for address, arg in transfers:
+        log.append("START")
+        if isinstance(arg, int):
+            data = [regs[(ptr + k) & 0xFF] for k in range(arg)]
+            ptr += arg
+            want.append({"acks": [True], "data": data})
+            log += [f"address {address:02X} read"]
+            for k, d in enumerate(data):
+                log += [f"send {d:02X}", "NACK" if k == arg - 1 else "ACK"]
+        else:
+            ptr = arg[0]
+            for b in arg[1:]:
+                regs[ptr & 0xFF] = b
+                ptr += 1
+            want.append({"acks": [True] * (1 + len(arg)), "data": []})
+            log += [f"address {address:02X} write"] + [f"byte {b:02X}" for b in arg]
+    return (got == want and t.log == log + ["STOP"] and t.regs == regs
+            and not res.ems[0].LATE and not res.ems[0].halted)
+
+
+REGISTER_READ = [(0x50, [0x10]), (0x50, 3)]                # set the pointer, repeated START, read
+MIXED = [(0x50, [0x20, 0xA5, 0x00, 0xFF]), (0x50, [0x20]), (0x50, 4), (0x50, 1)]
+
+
+@pytest.mark.parametrize("fast,P,period,t_low,t_high,su_sta", [
+    (0, 250, 502, 235, 200, 235),        # standard mode, 99.6 kHz: tSU;STA 4.7 us
+    (1, 83, 125, 65, 30, 30),            # fast mode, 400.0 kHz: 0.6 us
+    (1, 65, 99, 65, 30, 30)])
+def test_i2c_rw_register_read(fast, P, period, t_low, t_high, su_sta):
+    assert rw_ok(REGISTER_READ, P=P, fast=fast) and rw_ok(MIXED, P=P, fast=fast)
+    _, res, _ = run_rw(REGISTER_READ, P=P, fast=fast)
+    t = i2c_timing(res.trace, SCL, SDA)
+    assert t["low"] >= t_low and t["high"] >= t_high and t["period"] == period
+    assert t["start_hold"] >= t_high and t["stop_setup"] >= t_high and t["data_setup"] >= 5
+    # SCL high before the repeated START's SDA fall
+    scl = [c for c, p, v in res.trace if p == SCL and v == 1]
+    start = [c for (c, p, v) in res.trace if p == SDA and v == 0
+             and [w for (d, q, w) in res.trace if q == SCL and d <= c][-1:] == [1]]
+    assert start[-1] - max(c for c in scl if c < start[-1]) >= su_sta
+
+
+def test_i2c_rw_random_transactions():
+    rng = random.Random(3)
+    for _ in range(12):
+        tr = [(0x50, [rng.randrange(256) for _ in range(rng.randint(1, 5))])]
+        for _ in range(rng.randint(0, 3)):
+            tr.append((0x50, rng.randint(1, 4)) if rng.random() < .6 else
+                      (0x50, [rng.randrange(256) for _ in range(rng.randint(1, 3))]))
+        assert rw_ok(tr, P=rng.choice([16, 40, 65, 82]), fast=rng.randint(0, 1),
+                     stretch=rng.choice([0, 0, 7, 500]), late=rng.choice([0, 0, 1500])), tr
+
+
+def test_i2c_rw_reports_nacks():
+    """The host learns of every NACK from the answer; the transaction still ends in a STOP."""
+    t, _, got = run_rw([(0x51, [0x10])])
+    assert got[0]["acks"] == [False, False] and t.log[-1] == "STOP"
+    t, _, got = run_rw([(0x50, [0x10, 0xAA])], nack_at=1)
+    assert got[0]["acks"] == [True, True, False] and t.regs[0x10] != 0xAA
+
+
+def test_i2c_rw_fits_beside_its_own_host_code():
+    assert len(fw.load("i2c_master_rw")) == 19 and len(fw.load("i2c_master_rw", FAST=1)) == 19
+
+
+@pytest.mark.parametrize("bug", sorted(RW_BUGS))
+def test_i2c_rw_tests_catch_planted_bugs(bug):
+    src = (fw.FW_DIR / "i2c_master_rw.s").read_text()
+    old, new = RW_BUGS[bug]
+    assert src.count(old) == 1
+    words = assemble(src.replace(old, new), "i2c_master_rw.s")
+    assert not all(rw_ok(MIXED, words=words, stretch=s) for s in (0, 500))
+
+
 def test_i2c_two_transactions_keep_bus_free_time():
     P = 60
     slave = I2cSlave(SCL, SDA, address=0x50)
