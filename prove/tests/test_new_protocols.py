@@ -15,9 +15,9 @@ from prove.check import replay
 FW = Path(__file__).parents[2] / "fw"
 EXPECT = Path(__file__).parent / "expect"
 CONTRACTS = {n: load_contract(FW / f"{n}.contract.yaml")
-             for n in ("dshot", "wiegand", "ps2_device", "onewire", "onewire_reset", "uart_tx",
-                       "ws2812")}
-NEW = ("dshot", "wiegand", "ps2_device", "onewire", "onewire_reset")
+             for n in ("dshot", "wiegand", "ps2_device", "onewire", "onewire_bit", "onewire_reset",
+                       "uart_tx", "ws2812")}
+NEW = ("dshot", "wiegand", "ps2_device", "onewire", "onewire_bit", "onewire_reset")
 
 
 def broken(name, old, new):
@@ -49,7 +49,10 @@ def test_new_protocol_is_proved_for_any_number_of_frames(name):
     ("ps2_device", "OUT   data, OSR @T+8 ", "OUT   data, OSR @T+63"),
     ("ps2_device", "OUT   clk, 1 @T+6", "OUT   clk, 1 @T+2"),
     ("ps2_device", "        WAIT  clk, high          ; the PC is not holding the clock\n", ""),
-    ("onewire", "SHIFT in, lsb, 8", "SHIFT in, msb, 8"),
+    ("onewire", "SHIFT in, lsb, BITS", "SHIFT in, msb, BITS"),
+    ("onewire_bit", "SHIFT out, lsb, BITS", "SHIFT out, msb, 8"),
+    ("onewire_bit", "        ADDT  P                  ; recovery\n", ""),
+    ("onewire_bit", "SET   X, 8\n", "SET   X, 7\n"),
     ("onewire", "SET   X, 8\n", "SET   X, 7\n"),
     ("onewire", "IN    dq @T+0            ; a device", "IN    dq @T+9            ; a device"),
     ("onewire_reset", "SET   X, 83\n", "SET   X, 82\n"),

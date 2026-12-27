@@ -18,7 +18,7 @@ CLOCKS = [50e6, 60e6]
 def test_word_counts():
     assert {n: len(fw.load(n)) for n in ("dshot", "wiegand", "ps2_device", "onewire")} == \
         {"dshot": 17, "wiegand": 15, "ps2_device": 22, "onewire": 18}
-    assert len(fw.load("onewire", RESET=1)) == 19
+    assert len(fw.load("onewire", RESET=1)) == 19 and len(fw.load("onewire", BITS=1)) == 18
 
 
 def bugged(name, old, new, **defines):
@@ -206,8 +206,8 @@ def test_onewire_crc_of_published_examples():
 
 
 @pytest.mark.parametrize("reset,old,new", [
-    (0, "SHIFT out, lsb, 8", "SHIFT out, msb, 8"),
-    (0, "SHIFT in, lsb, 8", "SHIFT in, msb, 8"),
+    (0, "SHIFT out, lsb, BITS", "SHIFT out, msb, BITS"),
+    (0, "SHIFT in, lsb, BITS", "SHIFT in, msb, BITS"),
     (0, "SET   X, 8\n", "SET   X, 6\n"),                      # a 0 held 54 us
     (0, "        ADDT  P                  ; recovery\n", ""),
     (0, "        ADDT  P\n        IN    dq @T+0            ; a device",

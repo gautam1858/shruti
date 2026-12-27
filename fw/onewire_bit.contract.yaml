@@ -1,0 +1,35 @@
+# Contract for onewire.s built with BITS=1: one time slot per byte sent, for bit 0 of it. The
+# slot is the one of the default build; the line's level 2P into it is returned.
+program: onewire.s
+defines: {BITS: 1}
+assume:
+  P: {min: 30, max: 65535}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 1}
+  lines:
+    B0:
+      idle: 1
+      waveform:
+        - {from: 0, to: "P", level: 0}
+        - {from: "P", to: "11*P", level: "d[0]"}
+        - {from: "11*P", to: "12*P", level: 1}
+  frames:
+    for_each: tx_fifo
+    start: {within: 6}
+    length: "12*P"
+  samples: {pin: B0, at: "2*P - 2"}   # 2 cycles of input latency
+device:                            # DS18B20 datasheet, in us
+  - {what: time slot, is: "12*P", min: 60, max: 120}
+  - {what: low for a 0, is: "11*P", min: 60, max: 120}
+  - {what: low for a 1 or a read, is: "P", min: 1, max: 15}
+  - {what: read after the slot starts, is: "2*P", max: 15}
+  - {what: recovery, is: "P", min: 1}
+bounds: {frames: 2}
+induction:
+  loop: top
+  slots: [["T-P", 1]]
+  now: ["T-10*P", "T-9*P"]

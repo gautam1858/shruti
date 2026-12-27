@@ -116,6 +116,52 @@ def onewire_crc(data: Sequence[int]) -> int:
     return crc
 
 
+def onewire_search():
+    """Find every device on a 1-Wire bus (Search ROM, Maxim application note 187). A generator,
+    so that any host can drive it: it yields one step, is sent the answer, and returns the list
+    of ROM codes, 8 bytes each. The steps and their answers:
+      ("reset", [0])        fw/onewire.s built with RESET=1: [0] if anything is there
+      ("bytes", [...])      the default build: the bytes read
+      ("bits", [...])       built with BITS=1, one time slot each: the level sampled in each"""
+    found: List[List[int]] = []
+    fork, last = -1, [0] * 64                 # the deepest bit where 0 was taken and 1 is left
+    while True:
+        if (yield "reset", [0])[0] & 1:
+            return found                      # nobody there
+        yield "bytes", [0xF0]
+        code: List[int] = []
+        choice, ahead = [], -1
+        for i in range(64):
+            bit, inverse = [x & 1 for x in (yield "bits", choice + [1, 1])][-2:]
+            if bit and inverse:
+                raise ValueError(f"no device answered at bit {i} of the search")
+            if bit != inverse:
+                take = bit                    # every device left has the same bit here
+            else:
+                take = last[i] if i < fork else int(i == fork)
+                if not take:
+                    ahead = i
+            code.append(take)
+            choice = [take]
+        yield "bits", choice
+        rom = [sum(b << k for k, b in enumerate(code[i:i + 8])) for i in range(0, 64, 8)]
+        if onewire_crc(rom[:7]) != rom[7]:
+            raise ValueError(f"bad CRC in ROM code {bytes(rom).hex()}")
+        found.append(rom)
+        if ahead < 0:
+            return found
+        fork, last = ahead, code
+
+
+def ds18b20_read(rom: Sequence[int]):
+    """Steps, as in onewire_search, to convert and read one thermometer among several; returns
+    the temperature. Start the read once the device has finished, up to 750 ms later."""
+    yield "reset", [0]
+    yield "bytes", [0x55, *rom, 0x44]
+    yield "reset", [0]
+    return ds18b20_celsius((yield "bytes", [0x55, *rom, 0xBE] + [0xFF] * 9)[-9:])
+
+
 def ds18b20_celsius(scratchpad: Sequence[int]) -> float:
     """The temperature in a DS18B20 scratchpad (9 bytes); raises ValueError on a bad CRC."""
     if len(scratchpad) != 9 or onewire_crc(scratchpad[:8]) != scratchpad[8]:

@@ -1,8 +1,11 @@
-; 1-Wire bus master (DS18B20 and relatives), written after the RTL was finished. Two builds,
-; meant to run one per Event Machine on the same open-drain pin:
+; 1-Wire bus master (DS18B20 and relatives), written after the RTL was finished. Three builds
+; for the same open-drain pin, to run on two Event Machines or, swapped by the host, on one
+; (docs/host-interface.md, "Changing the program"):
 ;   default      8 time slots per byte, LSB first. A slot is 12P: low for P, then released for
 ;                a 1 (or a read) or held to 11P for a 0; the line is sampled at 2P. Each byte
 ;                sent returns the byte sampled: send 0xFF to read.
+;   -D BITS=1    one time slot per byte sent, for bit 0 of it; the byte returned is the level
+;                sampled. Search ROM needs it: the host picks each bit from the last two.
 ;   -D RESET=1   any byte written gives one reset: low for 84P, sampled 11P after release
 ;                (bit 0 of the byte returned is 0 if a device answered), then high to 168P.
 ; Host setup: P = 6 us, 300 cycles at 50 MHz or 360 at 60 MHz. Against the DS18B20 datasheet:
@@ -12,6 +15,7 @@
 ; Pin: B0; -D ROW=1 uses B4. It needs the usual pull-up resistor. 18 words, 19 with RESET.
 
 .equ RESET 0
+.equ BITS 8
 .equ ROW 0
 .if ROW
 .pin dq B4
@@ -20,7 +24,7 @@
 .endif
 
         SET   dq, 1, od
-        SHIFT out, lsb, 8
+        SHIFT out, lsb, BITS
 .if RESET
         SHIFT in, lsb, 1
 top:    PULL  block
@@ -38,7 +42,7 @@ gap:    ADDT  P
 rest:   ADDT  P
         JMP   X--, rest
 .else
-        SHIFT in, lsb, 8
+        SHIFT in, lsb, BITS
 top:    PULL  block
         ADDT  3, now
 slot:   OUT   dq, 0 @T+0         ; every slot starts low

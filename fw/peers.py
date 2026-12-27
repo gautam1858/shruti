@@ -266,13 +266,14 @@ class Ps2Host(Device):
 
 
 class Ds18b20(Device):
-    """A DS18B20 thermometer on a 1-Wire bus: presence pulse, Skip ROM and Read ROM, Convert T
-    and Read Scratchpad. It holds the master to the datasheet's limits and, being allowed to
+    """A DS18B20 thermometer on a 1-Wire bus: presence pulse, Skip, Read, Match and Search ROM,
+    Convert T and Read Scratchpad. It holds the master to the datasheet's limits and, being allowed to
     sample a write slot anywhere from 15 to 60 us after its start, demands a steady level
     there. `slow` picks the end of each of its own ranges: presence after 60 us or 15 us, and
     a 0 held 15 us, the least the datasheet promises, or 45 us."""
 
-    SKIP, READ_ROM, CONVERT, READ = 0xCC, 0x33, 0x44, 0xBE
+    SKIP, READ_ROM, MATCH, SEARCH = 0xCC, 0x33, 0x55, 0xF0
+    CONVERT, READ = 0x44, 0xBE
 
     def __init__(self, dq: int, hz: float, temperature: float = 25.0, slow: bool = False,
                  rom: Sequence[int] = (0x28, 1, 2, 3, 4, 5, 6)):
@@ -322,7 +323,7 @@ class Ds18b20(Device):
             if self.state == "present":
                 self.state = "rom"
             self.fell = c
-            if self.sending and self.state == "send":
+            if self.sending and self.state in ("send", "search"):
                 if self.sending.pop(0) == 0:
                     self._pull(c, 0, 45 if self.slow else 15)
                 self.sent_bit = True
@@ -339,7 +340,7 @@ class Ds18b20(Device):
             self.reset_end, self.fell = c, None
             self.bits, self.sending, self.state = [], [], "present"
             self._pull(c, 60 if self.slow else 15, 240 if self.slow else 60)
-        elif self.state in ("rom", "function") and not self.sent_bit:
+        elif self.state in ("rom", "function", "match", "search") and not self.sent_bit:
             if low <= 15:
                 if low < 1:
                     self.errors.append(f"{c}: low for {low:.2f} us")
@@ -352,6 +353,16 @@ class Ds18b20(Device):
     def _bit(self, b: int) -> None:
         from fw.host import onewire_crc
         self.bits.append(b)
+        if self.state in ("match", "search"):                 # drop out at the first other bit
+            code = [x >> i & 1 for x in self.rom for i in range(8)]
+            n = len(self.bits)
+            if self.bits[-1] != code[n - 1]:
+                self.state = "idle"
+            elif n == 64:
+                self.state, self.bits = "function", []
+            elif self.state == "search":
+                self.sending = [code[n], 1 - code[n]]
+            return
         if len(self.bits) < 8:
             return
         byte = sum(x << i for i, x in enumerate(self.bits))
@@ -362,6 +373,10 @@ class Ds18b20(Device):
             self.state = "function"
             if byte == self.READ_ROM:
                 send = self.rom
+            elif byte == self.MATCH:
+                self.state = "match"
+            elif byte == self.SEARCH:
+                self.state, self.sending = "search", [self.rom[0] & 1, 1 - (self.rom[0] & 1)]
             elif byte != self.SKIP:
                 self.state = "idle"
         else:
@@ -373,6 +388,37 @@ class Ds18b20(Device):
         if send:
             self.sending = [x >> i & 1 for x in send for i in range(8)]
             self.state = "send"
+
+
+class OneWireBus(Device):
+    """Several 1-Wire devices on one line, which is low while any of them pulls. They answer in
+    the same slot, so their pulls of one cycle are joined into one before they are applied."""
+
+    def __init__(self, devices: Sequence[Ds18b20]):
+        self.devices, self.pulls = list(devices), []
+
+    def attach(self, sim) -> None:
+        super().attach(sim)
+        for d in self.devices:
+            d.attach(sim)
+            d._pull = lambda c, a, us, d=d: self._pull(d, c, a, us)
+
+    def _pull(self, d: Ds18b20, c: int, start_us: float, us: float) -> None:
+        a = c + max(1, d._us(start_us))
+        self.pulls.append((a, a + d._us(us)))
+        d.mine_until = c + d._us(start_us) + d._us(us) + 1
+
+    def on_cycle(self, c: int) -> None:
+        for d in self.devices:
+            d.on_cycle(c)
+        low = None
+        for a, b in sorted(self.pulls):
+            if low is None or a > low:                        # a new pull, not an overlap
+                self.sim.set_external(self.devices[0].dq, 0, a)
+            low = b if low is None else max(low, b)
+            if all(x > low for x, _ in self.pulls if x > a):
+                self.sim.set_external(self.devices[0].dq, 1, low)
+        self.pulls = []
 
 
 # -- SPI ----------------------------------------------------------------------------------
