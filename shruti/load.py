@@ -78,6 +78,20 @@ def spi_writes(words: List[int], P: int, em: int = 0,
             [WRITE, base + CFG_OUT, field("OUT", "AUTOPULL"), field("IN", "AUTOPUSH")]]
 
 
+def ear_writes(model, pins=(0, 1, 2, 3), prescale: int = 1) -> List[List[int]]:
+    """The transactions that load an ear.mlp.Model and its configuration while the Ear is off.
+    `pins` are the chip pins the Ear watches (0-7 = B0-B7, 8-11 = M0-M3). Writing 1 to
+    EAR_CTRL (0xB0) then starts it."""
+    data, c = model.to_bytes(), model.cfg
+    floor, gate = c.floor & 0xFFF, c.min_edges
+    out = [[WRITE, 0xB9, *data[:160]], [WRITE, 0xC0, *data[160:]],
+           [WRITE, 0xB1, pins[0] | pins[1] << 4, pins[2] | pins[3] << 4, c.shift, c.margin,
+            floor & 0xFF, floor >> 8, gate & 0xFF, gate >> 8]]
+    if c.margins is not None:                           # after EAR_MARGIN, which sets all eight
+        out.append([WRITE, 0xD0, *c.margins])
+    return out + [[WRITE, 0xC8, (1, 4, 16, 64).index(prescale)]]
+
+
 def plan(program, P: int, em: int = 0, defines: Optional[Dict[str, int]] = None,
          contract=None) -> Tuple[List[List[int]], object]:
     """(SPI transactions, proof outcome) for a program that is proved, or raises Refused."""

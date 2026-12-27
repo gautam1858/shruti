@@ -16,6 +16,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ReadOnly, RisingEdge
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shruti.load import ear_writes  # noqa: E402
 
 GATES = os.environ.get("GATES") == "yes"
 
@@ -208,16 +209,8 @@ class Chip:
     async def load_ear(self, model, sel=(0, 1, 2, 3), prescale=1):
         """Weights, thresholds and configuration from an ear.mlp.Model (per-class margins too,
         if it has them), and the prescaler."""
-        data = model.to_bytes()
-        await self.write(EAR_WEIGHTS, data[:160])
-        await self.write(EAR_THR, data[160:])
-        c = model.cfg
-        fl, me = c.floor & 0xFFF, c.min_edges
-        await self.write(EAR_SEL, [sel[0] | sel[1] << 4, sel[2] | sel[3] << 4, c.shift, c.margin,
-                                   fl & 0xFF, fl >> 8, me & 0xFF, me >> 8])
-        if c.margins is not None:                # after EAR_MARGIN, which sets all eight
-            await self.write(EAR_MARGIN_K, list(c.margins))
-        await self.write(EAR_CFG, [(1, 4, 16, 64).index(prescale)])
+        for w in ear_writes(model, sel, prescale):
+            await self.xfer(w)
 
     def schedule(self, start, stimulus):
         """ISS-style stimulus (cycle, pin, level) relative to `start`."""
