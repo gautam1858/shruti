@@ -45,6 +45,8 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
   - What is proved: the START; SCL low and high phases of at least P, stretching included; SDA stable and correct while SCL is high; the ACK/NACK handling; the STOP; and the NACK flag.
   - Not yet proved: the bus-free time between two transactions (the ISS tests measure it).
 
+- **Loading only what is proved:** `python -m shruti load fw/uart_tx.s --P 434` proves the program and prints the SPI writes that load it, or refuses: no contract, a build the contract does not cover, a P outside the proved range, or a counterexample.
+
 Still to come: the SPI slave, both halves of the I2C target, the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
 
 Tests: `python -m pytest prove`.

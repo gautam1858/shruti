@@ -1,9 +1,12 @@
 """python -m shruti prove <program.s> [--contract file] [--min-P]
+python -m shruti load <program.s> --P <cycles> [--em 0|1] [-D NAME=value] [--out file.json]
 python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--out ear/weights/default] [--report file]
 
 prove: proves an Event Machine program against its contract (by default the .contract.yaml
 beside it). Exit status 0 on a proof, 1 on a counterexample, 2 on a usage or input error.
+load: proves the program, then prints the host SPI writes that load it; refuses a program that
+is not proved, or a P outside the proved range. Exit status 0 only if it was accepted.
 judge: proves every program, shows a broken one being refused, and runs the protocol tests.
 train: trains the Ear on simulated buses, writes the weight chain (.hex) and configuration
 (.json), and a report with the integer model's accuracy, confusion matrix and OOD rates.
@@ -29,8 +32,18 @@ def main(argv=None) -> int:
     t.add_argument("--report", default="ear/REPORT.md")
     t.add_argument("--no-ood", action="store_true",
                    help="skip the held-out-class (OOD) experiment")
+    ld = sub.add_parser("load", help="prove a program, then print the SPI writes that load it")
+    ld.add_argument("program")
+    ld.add_argument("--P", type=int, required=True, help="the program's P, in cycles")
+    ld.add_argument("--em", type=int, choices=(0, 1), default=0, help="Event Machine")
+    ld.add_argument("-D", dest="define", action="append", metavar="NAME=value")
+    ld.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
+    ld.add_argument("--out", help="write the SPI writes to this file as JSON")
     sub.add_parser("judge", help="check the main claims: proofs, a refusal, protocol tests")
     a = ap.parse_args(argv)
+    if a.cmd == "load":
+        from .load import main as load
+        return load(a)
     if a.cmd == "judge":
         from .judge import main as judge
         return judge()
