@@ -5,7 +5,7 @@ artifact. It fails on:
 - negative setup or hold slack, or any setup or hold violation, at any corner;
 - any routing DRC error, any antenna violation, any Magic DRC error or any LVS error;
 - a metric it needs that is missing (an empty report must not pass).
-It warns when the slow-corner setup slack is under the project's margin (+4.0 ns), when the
+It warns when the slow-corner setup slack is under the project's margin (+1.0 ns), when the
 worst hold slack is under the flow's GRT_RESIZER_HOLD_SLACK_MARGIN (src/config.json), and
 when there are max-slew, max-cap or max-fanout violations, which the flow reports as
 warnings. The table it prints is also written to $GITHUB_STEP_SUMMARY when that is set.
@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
-SETUP_MARGIN_NS = 4.0          # slow-corner setup slack the project holds itself to
+SETUP_MARGIN_NS = 1.0          # slow-corner setup slack the project holds itself to at 60 MHz
 CORNER = "__corner:"
 
 

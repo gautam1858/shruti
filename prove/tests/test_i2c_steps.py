@@ -53,5 +53,5 @@ def test_a_target_slower_than_the_setup_time_is_outside_the_contract():
 
 
 def test_the_shortest_low_time_it_can_keep():
-    """The contract holds from P = 20 in standard mode, well below I2C's own minimum of 65."""
+    """The contract holds from P = 20 in standard mode, well below I2C's own minimum of 78."""
     assert prove_steps(C, P_range=(20, 65535)).proved

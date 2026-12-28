@@ -11,7 +11,7 @@ from fw.peers import Ds18b20, OneWireBus, uart_decode
 from iss.host import Host
 from shruti.load import spi_writes, swap_writes
 
-P, HZ = 30, 5e6                                             # a tenth of real time at 50 MHz
+P, HZ = 36, 6e6                                             # a tenth of real time at 60 MHz
 WORDS = {"bytes": fw.load("onewire"), "bits": fw.load("onewire", BITS=1),
          "reset": fw.load("onewire", RESET=1)}
 FRAME = {"bytes": 96 * P + 6, "bits": 12 * P + 6, "reset": 168 * P + 6}

@@ -8,9 +8,9 @@ modes:                             # each proved on the program assembled with i
   - {name: standard, defines: {FAST: 0}, high: P}      # SCL high at least P
   - {name: fast, defines: {FAST: 1}, high: P/2}        # SCL high at least P/2
 assume:
-  P: {min: 65, max: 65535}         # the SCL low time (65 = fast-mode tLOW at 50 MHz)
+  P: {min: 65, max: 65535}         # the SCL low time (fast-mode tLOW is 78 at 60 MHz)
   pins: {scl: B2, sda: B3}
-  stretch: {max: 1750000}          # cycles the target may hold SCL low (35 ms at 50 MHz)
+  stretch: {max: 2100000}          # cycles the target may hold SCL low (35 ms at 60 MHz)
   setup: 5                         # cycles the target's data is valid before SCL is released
 guarantee:
   hold: 8                          # SDA changes this long after SCL falls

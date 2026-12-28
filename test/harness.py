@@ -93,7 +93,7 @@ class Chip:
 
     async def start_clock(self):
         from cocotb import start_soon
-        start_soon(Clock(self.dut.clk, 20, unit="ns").start())
+        start_soon(Clock(self.dut.clk, 16_666, unit="ps").start())       # 60 MHz
 
     async def tick(self):
         await RisingEdge(self.dut.clk)

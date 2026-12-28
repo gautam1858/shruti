@@ -122,7 +122,7 @@ It fails on:
 - a missing metric.
 
 It warns when:
-- the slow-corner setup slack is under +4.0 ns;
+- the slow-corner setup slack is under +1.0 ns (+4.0 ns while the clock was 50 MHz);
 - the worst hold slack is under `GRT_RESIZER_HOLD_SLACK_MARGIN` (`src/config.json`);
 - there are max-slew, max-cap or max-fanout violations.
 

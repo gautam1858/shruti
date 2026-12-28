@@ -90,7 +90,7 @@ async def i2c_register_reads_with_a_live_target(dut):
     a target that stretches the clock. The host feeds the steps over SPI."""
     chip = await new_chip(dut)
     transfers = [(0x50, [0x10, 0xA5, 0x3C]), (0x50, [0x10]), (0x50, 3)]
-    for fast, P, stretch in ([(1, 65, 0), (0, 100, 150)] if not GATES else [(1, 65, 40)]):
+    for fast, P, stretch in ([(1, 78, 0), (0, 100, 150)] if not GATES else [(1, 78, 40)]):
         await chip.reset()
         await chip.setup_em(0, fw.load("i2c_master_rw", FAST=fast), P=P)
         target = I2cRegisters(2, 3, stretch=stretch)
@@ -172,15 +172,15 @@ async def i2c_writes_without_a_script(dut):
     chip = await new_chip(dut)
     for nack_at, data in ((None, [0xA0, 0x42, 0x99]), (1, [0xA0, 0x42])):
         await chip.reset()
-        await chip.setup_em(0, fw.load("i2c_master", FAST=1, ROW=1), P=65,
+        await chip.setup_em(0, fw.load("i2c_master", FAST=1, ROW=1), P=78,
                             cfg={"OUT_MSB": 1, "OUT_N": 7}, tx=data)
         target = I2cSlave(6, 7, address=0x50, stretch=40, nack_at=nack_at)
         peer = LivePeer(chip, target)
         await chip.start(0b01)
-        await chip.ticks(len(data) * (9 * 110 + 40) + 200)
+        await chip.ticks(len(data) * (9 * 130 + 40) + 200)
         assert target.errors == [] and target.transactions == [data], (target.errors, target.transactions)
         t = i2c_timing(peer.trace, 6, 7)
-        assert t["low"] >= 65 and t["high"] >= 32, t
+        assert t["low"] >= 78 and t["high"] >= 39, t
         assert (await chip.read(SYNC, 1))[0] == (0 if nack_at is None else 0b10)
         assert (await chip.read_reg(0, FLAGS)) == 0
         chip.probe = None
@@ -188,10 +188,10 @@ async def i2c_writes_without_a_script(dut):
 
 @cocotb.test()
 async def ws2812_frame_meets_the_datasheet(dut):
-    """fw/ws2812.s, written after the RTL was finished, at 50 MHz: every pulse of a frame is
+    """fw/ws2812.s, written after the RTL was finished, at 60 MHz: every pulse of a frame is
     within the WS2812B limits while the host keeps the FIFO fed over SPI."""
     chip = await new_chip(dut)
-    P, rng = 16, random.Random(12)
+    P, rng = 19, random.Random(12)
     data = [rng.randrange(256) for _ in range(24 if not GATES else 6)]
     await chip.setup_em(0, fw.load("ws2812"), P=P, tx=data[:4])
     start = await chip.start(0b01)
@@ -200,7 +200,7 @@ async def ws2812_frame_meets_the_datasheet(dut):
         await chip.write(EM_BASE[0] + TXPORT, [b])
     end = start + 32 * P * (len(data) + 1)
     await chip.ticks(end - chip.k)
-    frames, errors = ws2812_decode([(c, v) for c, _, v in chip.pad_trace(start, end, pins=[1])], 50e6)
+    frames, errors = ws2812_decode([(c, v) for c, _, v in chip.pad_trace(start, end, pins=[1])], 60e6)
     assert frames == [data] and errors == [], (frames, errors)
     assert (await chip.read_reg(0, FLAGS)) == 0
 

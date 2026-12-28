@@ -61,7 +61,7 @@ def test_dshot_scenario_catches_planted_bugs(old, new):
         words = bugged("dshot", old + "                ; the gap after the frame\n        ADDT  P/2\n",
                        new + "\n")
     frames = [(1046, 0), (48, 1)]
-    assert run_dshot(frames, 84, 50e6, 600e3, words) != (frames, [])
+    assert run_dshot(frames, 100, 60e6, 600e3, words) != (frames, [])
 
 
 # -- Wiegand ------------------------------------------------------------------------------
@@ -90,7 +90,7 @@ def test_wiegand_cards_are_read_by_a_door_controller(hz, us):
 ])
 def test_wiegand_scenario_catches_planted_bugs(old, new):
     cards = [(123, 45678)]
-    assert run_wiegand(cards, 2500, 50e6, bugged("wiegand", old, new)) != (cards, [])
+    assert run_wiegand(cards, 3000, 60e6, bugged("wiegand", old, new)) != (cards, [])
 
 
 # -- PS/2 ---------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ def test_ps2_keystrokes_are_received_by_a_pc(hz, us):
 
 def test_ps2_pc_that_holds_the_clock_after_each_byte_gets_it_once():
     keys = [0x1C, 0xF0, 0x1C]
-    pc, res = run_ps2(keys, 2000, 50e6, after_byte=10_000, gap=40)
+    pc, res = run_ps2(keys, 2400, 60e6, after_byte=12_000, gap=40)
     assert (pc.received, pc.errors) == (keys, []) and res.sync[1] == 0
 
 
@@ -123,11 +123,11 @@ def ps2_inhibits(words=None):
     """The PC takes the clock for 100 us at many moments. From before the first bit until the
     last clock falls, the frame must be dropped, flag 1 set and both lines released; after
     that the PC has its byte, and flag 0 must say so."""
-    _, plain = run_ps2([0x5A], 2000, 50e6, gap=60)
+    _, plain = run_ps2([0x5A], 2400, 60e6, gap=60)
     last_fall = [c for c, v in plain.pin_trace(2) if v == 0][10]
     wrong = []
-    for at in range(5, 56_000, 631):
-        pc, res = run_ps2([0x5A], 2000, 50e6, words, gap=60, inhibit=[(at, 5000)])
+    for at in range(5, 67_200, 757):
+        pc, res = run_ps2([0x5A], 2400, 60e6, words, gap=60, inhibit=[(at, 6000)])
         want = ([0x5A], 1, 0) if at > last_fall else ([], 0, 1)
         got = (pc.received, res.sync[0], res.sync[1])
         released = res.level_at(2, res.cycles) == res.level_at(3, res.cycles) == 1
@@ -146,7 +146,7 @@ def test_ps2_frame_is_dropped_and_reported_when_the_pc_takes_the_clock():
     ("        ADDT  P/2\n        IN    clk @T+0\n", "        ADDT  P/8\n        IN    clk @T+0\n"),
 ])
 def test_ps2_scenario_catches_planted_bugs(old, new):
-    pc, _ = run_ps2([0x1C, 0x35], 2000, 50e6, bugged("ps2_device", old, new))
+    pc, _ = run_ps2([0x1C, 0x35], 2400, 60e6, bugged("ps2_device", old, new))
     assert pc.received != [0x1C, 0x35] or pc.errors
 
 
@@ -196,7 +196,7 @@ def test_onewire_reads_a_thermometer(hz, slow, celsius):
 
 
 def test_onewire_reports_an_empty_bus():
-    presence, rom, _ = run_onewire(50e6, None)
+    presence, rom, _ = run_onewire(60e6, None)
     assert presence == [1, 1, 1] and rom == [0xFF] * 8
 
 
@@ -218,8 +218,8 @@ def test_onewire_crc_of_published_examples():
 def test_onewire_scenario_catches_planted_bugs(reset, old, new):
     words = [fw.load("onewire"), fw.load("onewire", RESET=1)]
     words[reset] = bugged("onewire", old, new, RESET=reset)
-    d = Ds18b20(0, 50e6, 21.5)
-    presence, rom, scratch = run_onewire(50e6, d, words=words)
+    d = Ds18b20(0, 60e6, 21.5)
+    presence, rom, scratch = run_onewire(60e6, d, words=words)
     ok = presence == [0, 0, 0] and rom == d.rom and d.errors == [] and d.resets == 3 \
         and scratch == d.scratch + [onewire_crc(d.scratch)]
     assert not ok

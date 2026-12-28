@@ -20,7 +20,7 @@ def test_real_run_passes_with_its_known_warnings():
     text = " ".join(v.warnings)
     assert "10 max-slew" in text and "1 max-cap" in text and "308 max-fanout" in text
     assert "worst hold slack +0.0495 ns" in text        # against a 0.05 ns margin
-    assert not any("slow-corner" in w for w in v.warnings)   # +4.24 ns clears +4.0 ns
+    assert not any("slow-corner" in w for w in v.warnings)   # +4.24 ns clears +1.0 ns
 
 
 def test_real_run_table_has_every_corner_and_the_areas():
@@ -69,9 +69,9 @@ def test_single_problems_are_caught():
 
 def test_slow_margin_warning_and_missing_metrics():
     m = dict(load("metrics_fcafc0b.json"))
-    m["timing__setup__ws__corner:nom_slow_1p08V_125C"] = 3.1
+    m["timing__setup__ws__corner:nom_slow_1p08V_125C"] = 0.9
     v = signoff.check(m)
-    assert v.passed and any("under the +4.00 ns margin" in w for w in v.warnings)
+    assert v.passed and any("under the +1.00 ns margin" in w for w in v.warnings)
     del m["route__drc_errors"]
     assert "metric route__drc_errors is missing" in signoff.check(m).failures
     assert not signoff.check({}).passed

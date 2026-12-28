@@ -39,14 +39,14 @@ async def flags_clear(chip, ems=(0,)):
 
 @cocotb.test()
 async def dshot_frames_at_full_speed(dut):
-    """DShot600 at 50 MHz: two frames, back to back."""
+    """DShot600 at 60 MHz: two frames, back to back."""
     chip = await new_chip(dut)
     frames = [(1046, 0), (2047, 1)]
-    await chip.setup_em(0, fw.load("dshot"), P=84, tx=[b for f in frames for b in dshot_frame(*f)])
+    await chip.setup_em(0, fw.load("dshot"), P=100, tx=[b for f in frames for b in dshot_frame(*f)])
     start = await chip.start(0b01)
-    await chip.ticks(2 * 19 * 84)
+    await chip.ticks(2 * 19 * 100)
     trace = [(c, v) for c, _, v in chip.pad_trace(start, chip.k, pins=[1])]
-    assert dshot_decode(trace, 50e6, 600e3) == (frames, [])
+    assert dshot_decode(trace, 60e6, 600e3) == (frames, [])
     await flags_clear(chip)
 
 
@@ -54,7 +54,7 @@ async def dshot_frames_at_full_speed(dut):
 async def wiegand_card_read(dut):
     """A 26-bit card: 50 us pulses, 1 ms apart, at 1/125 of real time."""
     chip = await new_chip(dut)
-    P, hz = 20, 0.4e6
+    P, hz = 24, 0.48e6
     await chip.setup_em(0, fw.load("wiegand"), P=P, tx=wiegand26(123, 45678))
     start = await chip.start(0b01)
     await chip.ticks(27 * 20 * P)
@@ -68,7 +68,7 @@ async def ps2_keystroke_and_a_busy_pc(dut):
     """The first frame is cut off by the PC taking the clock; the host sees flag 1 and sends it
     again. The PC then holds the clock after each byte, as real ones do."""
     chip = await new_chip(dut)
-    P, hz = 200, 5e6
+    P, hz = 240, 6e6
     await chip.setup_em(0, fw.load("ps2_device"), P=P, tx=ps2_frame(0x1C))
     pc = Ps2Host(2, 3, hz, inhibit=[(chip.k + 8 * P, 3 * P)], after_byte=3 * P)
     LivePeer(chip, pc)
@@ -94,7 +94,7 @@ async def onewire_thermometer(dut):
     """A DS18B20 at 1/10 of real time: reset from engine 1, then Skip ROM, Convert and Read
     Scratchpad from engine 0, on one pin."""
     chip = await new_chip(dut)
-    P, hz = 30, 5e6
+    P, hz = 36, 6e6
     await chip.setup_em(0, fw.load("onewire"), P=P)
     await chip.setup_em(1, fw.load("onewire", RESET=1), P=P)
     device = Ds18b20(0, hz, -10.125)
@@ -124,7 +124,7 @@ async def i2c_target_register_reads(dut):
     await chip.setup_em(0, fw.load("i2c_target"))
     await chip.setup_em(1, fw.load("i2c_target_read"))
     regs = [0x30, 0xB1, 0x5A, 0x80, 0x7F]
-    low, high = 65, 30
+    low, high = 78, 36                                      # 1.3 and 0.6 us, fast mode's least
     master = I2cMaster(2, 3, [[0xA0, 1], [0xA1, None, None, None]], low, high, repeated=True,
                        start=chip.k + 400)
     bus = LivePeer(chip, master)
@@ -221,7 +221,7 @@ async def the_ear_names_a_bus_it_was_taught(dut):
     a bit timing kept out of that training, and the Ear, watching the same pin, is confident of
     the taught class. The shipped weights are confident of nothing."""
     from ear.mlp import Config, Model
-    P, rng, seen = 16, random.Random(77), {}
+    P, rng, seen = 19, random.Random(77), {}
     chip = await new_chip(dut)
     for weights in ("ws2812", "default"):
         await chip.reset()
@@ -258,7 +258,7 @@ async def one_engine_three_programs(dut):
     (prove/tests/test_load.py), finds two thermometers on one wire and reads each. Engine 1
     sends the results as text on a UART meanwhile."""
     chip = await new_chip(dut)
-    P, hz, B = 30, 5e6, 100
+    P, hz, B = 36, 6e6, 100
     words = {"reset": fw.load("onewire", RESET=1), "bytes": fw.load("onewire"),
              "bits": fw.load("onewire", BITS=1)}
     frame = {"reset": 168 * P + 6, "bytes": 96 * P + 6, "bits": 12 * P + 6}

@@ -5,7 +5,7 @@ project:
   discord:      ""
   description:  "Event-native protocol emulator with an on-die protocol identifier (UART, SPI, I2C; low-speed USB and 10BASE-T stretch)"
   language:     "Verilog"
-  clock_hz:     50000000
+  clock_hz:     60000000
 
   # Jane Street protocol emulator ASIC competition allocation: 8x4, confirmed for the March 2027
   # CMOS5L shuttle (organisers, Nov 2026).

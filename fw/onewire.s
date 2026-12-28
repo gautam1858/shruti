@@ -8,7 +8,7 @@
 ;                sampled. Search ROM needs it: the host picks each bit from the last two.
 ;   -D RESET=1   any byte written gives one reset: low for 84P, sampled 11P after release
 ;                (bit 0 of the byte returned is 0 if a device answered), then high to 168P.
-; Host setup: P = 6 us, 300 cycles at 50 MHz or 360 at 60 MHz. Against the DS18B20 datasheet:
+; Host setup: P = 6 us, 360 cycles at 60 MHz or 300 at 50 MHz. Against the DS18B20 datasheet:
 ; slot 72 us (60-120), write-0 low 66 us (60-120), write-1 low 6 us (1-15), sample at 12 us
 ; (data valid to 15), recovery 6 us (at least 1), reset low 504 us (at least 480), presence
 ; sample at 66 us (every device is low from 60 to 75).

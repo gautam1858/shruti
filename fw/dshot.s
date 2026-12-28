@@ -1,8 +1,8 @@
 ; DShot motor commands (drone ESCs): 16-bit frames, each bit a high pulse of 3/8 (0) or 3/4 (1)
 ; of the bit time. Written after the RTL was finished: no hardware knows this protocol.
 ; Host setup: P = the bit time in cycles. The program builds the bit from P/4 and P/8 steps,
-; which round down, so P = 84 gives an 83-cycle bit at 50 MHz (602 kbit/s for DShot600,
-; pulses of 0.62 and 1.24 us) and P = 100 a 99-cycle bit at 60 MHz (606 kbit/s).
+; which round down, so P = 100 gives a 99-cycle bit at 60 MHz (606 kbit/s for DShot600,
+; pulses of 0.62 and 1.23 us) and P = 84 an 83-cycle bit at 50 MHz (602 kbit/s).
 ; DShot300 and DShot150 are the same with P doubled or doubled twice.
 ; Host interface: one 16-bit word per frame, low byte first, sent MSB first: throttle (11
 ; bits), telemetry request, checksum (fw.host.dshot_frame). The line rests low for at least

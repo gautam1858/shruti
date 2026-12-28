@@ -13,8 +13,8 @@
 ; Host interface: 8 steps per 16-bit word, first step in the top bits, low byte first. Each
 ; word returns a 16-bit word: 2 bits per step, the second being the SDA sample.
 ; Host setup: P = the SCL low time. Speed grade at assembly as in i2c_master.s: FAST = 0
-; holds SCL high for P, FAST = 1 for P/2. At 50 MHz: P = 250 for 99.6 kHz, or FAST = 1 and
-; P = 83 for 400 kHz.
+; holds SCL high for P, FAST = 1 for P/2. At 60 MHz: P = 300 for 99.7 kHz, or FAST = 1 and
+; P = 100 for 395 kHz.
 ; Pins: Tiny Tapeout's Pmod pinout for I2C (SCL = uio[2], SDA = uio[3]); -D ROW=1 moves it
 ; to the bottom row (uio[6], uio[7]). Both lines are open-drain. 19 words.
 

@@ -8,8 +8,8 @@
 ; Host setup: P = the SCL low time in cycles; CFG = OSR MSB-first, 8-bit
 ; words (EMx_CFG), because the program has no room for its own SHIFT.
 ; SCL is high for P (or P/2) plus the 2 cycles it takes to see it rise, so at
-; 50 MHz (measured on the ISS): FAST = 0 with P = 249 gives 100.0 kHz (low 4.98 us,
-; high 5.02 us); FAST = 1 with P = 82 gives 400.0 kHz (low 1.64 us, high 0.86 us).
+; 60 MHz (measured on the ISS): FAST = 0 with P = 299 gives 100.0 kHz (low 4.98 us,
+; high 5.02 us); FAST = 1 with P = 99 gives 400.0 kHz (low 1.65 us, high 0.85 us).
 ; Host interface: write the address byte (R/W = 0) and the data bytes to the
 ; TX FIFO before or while the transfer runs; the transfer ends with a STOP
 ; when the FIFO is empty after an ACK. A NACK ends the transfer with a STOP

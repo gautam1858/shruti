@@ -1,6 +1,6 @@
 ; PS/2 device (a keyboard or mouse) sending to a host: the device makes the clock, 11 bits per
 ; frame, each valid while the clock is low. Written after the RTL was finished.
-; Host setup: P = half the clock period. P = 2000 at 50 MHz gives 40 us low and 40 us high
+; Host setup: P = half the clock period. P = 2400 at 60 MHz gives 40 us low and 40 us high
 ; (12.5 kHz; the bus allows 30-50 us each, 10-16.7 kHz).
 ; Host interface: 11-bit words, low byte first, sent LSB first: start 0, 8 data bits, odd
 ; parity, stop 1 (fw.host.ps2_frame).

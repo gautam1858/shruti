@@ -16,7 +16,7 @@
 ; is high, polling both lines every 2 cycles; an SDA change counts as data if
 ; SCL is seen low by the next poll, so a master with no data hold time is safe.
 ; The ACK goes out 4 cycles after the target sees SCL fall, and SCL is released
-; 16 cycles (320 ns at 50 MHz) after that. The program is exactly 32 words.
+; 16 cycles (267 ns at 60 MHz) after that. The program is exactly 32 words.
 
 .equ ROW 0
 .if ROW

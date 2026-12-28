@@ -13,7 +13,7 @@ from fw.peers import (WS2812_CURRENT, WS2812_ORIGINAL, I2cMaster, I2cRegisters, 
                       i2c_timing, uart_decode, uart_stimulus, ws2812_decode)
 from iss import Sim, simulate
 
-UART_B = [16, 50, 434, 5208]            # 3.125 Mbaud, 1 Mbaud, 115200, 9600 at 50 MHz
+UART_B = [20, 60, 521, 6250]            # 3 Mbaud, 1 Mbaud, 115200, 9600 at 60 MHz
 # Default pins: Tiny Tapeout's recommended Pmod pinout, top row (uio[0..3] = B0-B3); the
 # bottom-row builds (ROW = 1) use B4-B7.
 TX = 1          # B1, UART TXD
@@ -100,16 +100,16 @@ def test_uart_rx_minimum_bit_period():
 
 # -- UART at the common baud rates --------------------------------------------------------
 
-F_CLK = 50_000_000
+F_CLK = 60_000_000
 COMMON_BAUD = [300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400,
                460800, 921600, 1_000_000, 2_000_000, 3_000_000]
 
 
 def baud_setup(baud):
-    """(SLOW, P, relative error of the bit period) for a baud rate at 50 MHz. One ADDT P
-    step per bit reaches down to 763 baud; below that the SLOW build takes three."""
+    """(SLOW, P, relative error of the bit period) for a baud rate at 60 MHz. One ADDT P
+    step per bit reaches down to 916 baud; below that the SLOW build takes four."""
     slow = 1 if F_CLK / baud > 0xFFFF else 0
-    k = 3 if slow else 1
+    k = 4 if slow else 1
     P = round(F_CLK / baud / k)
     return slow, P, P * k * baud / F_CLK - 1
 
@@ -117,10 +117,10 @@ def baud_setup(baud):
 @pytest.mark.parametrize("baud", COMMON_BAUD)
 def test_uart_at_common_baud_rates(baud):
     """TX is decoded, and RX is fed, by a peer at the exact nominal rate, so the rounding of
-    P is part of the test. The bit period is within 0.5% of nominal up to 921,600 baud and
-    2% at 3 Mbaud."""
+    P is part of the test. The bit period is within 0.2% of nominal at every rate, and exact
+    at 1, 2 and 3 Mbaud."""
     slow, P, err = baud_setup(baud)
-    assert abs(err) <= (0.005 if baud <= 921600 else 0.021)
+    assert abs(err) <= (0.002 if baud <= 921600 else 0)
     period = F_CLK / baud
     data = [0x00, 0xFF, 0x55, 0xAA, 0x80, 0x01, 0x3C]
     res = simulate(fw.load("uart_tx", SLOW=slow), 1 << 40, P=P, host_tx=[(0, b) for b in data])
@@ -144,8 +144,9 @@ def test_uart_rx_slow_build_tolerates_peer_clock_error(err):
 
 
 def test_uart_slow_builds_fit():
-    assert len(fw.load("uart_tx", SLOW=1)) == 18 and len(fw.load("uart_rx", SLOW=1)) == 22
+    assert len(fw.load("uart_tx", SLOW=1)) == 21 and len(fw.load("uart_rx", SLOW=1)) == 24
     assert baud_setup(600)[0] == 1 and baud_setup(1200)[0] == 0
+    assert baud_setup(300)[1] == 50_000              # three steps would need 66,667: P is 16 bits
 
 
 def test_uart_loopback_tx_to_rx_on_two_ems():
@@ -241,7 +242,7 @@ def test_spi_master_full_duplex(mode, P):
 
 @pytest.mark.parametrize("mode", [0, 1, 2, 3])
 def test_spi_master_minimum_half_period(mode):
-    """Measured: P = 5 (SCK = 5 MHz at 50 MHz) is the fastest on-time clock in every mode;
+    """Measured: P = 5 (SCK = 6 MHz at 60 MHz) is the fastest on-time clock in every mode;
     P = 4 is late."""
     for P, late in ((4, True), (5, False)):
         slave = SpiSlave(SCK, MOSI, MISO, CS, mode=mode)
@@ -306,12 +307,12 @@ def run_i2c(data, P, slave, cycles=None, arrivals=None, fast=0):
     return sim.run(cycles or (len(data) + 2) * 25 * P + 1000)
 
 
-# (FAST, P, SCL period in cycles at 50 MHz, I2C minimum tLOW and tHIGH in cycles)
+# (FAST, P, SCL period in cycles at 60 MHz, I2C minimum tLOW and tHIGH in cycles)
 I2C_SPEEDS = [
-    (0, 249, 500, 235, 200),     # standard mode, 100.0 kHz: tLOW 4.7 us, tHIGH 4.0 us
-    (1, 82, 125, 65, 30),        # fast mode, 400.0 kHz: tLOW 1.3 us, tHIGH 0.6 us
-    (1, 65, 99, 65, 30),         # fast mode's shortest legal tLOW (faster than 400 kHz)
-    (0, 65, 132, 65, 30),        # equal halves at the same P: 378.8 kHz
+    (0, 299, 600, 282, 240),     # standard mode, 100.0 kHz: tLOW 4.7 us, tHIGH 4.0 us
+    (1, 99, 150, 78, 36),        # fast mode, 400.0 kHz: tLOW 1.3 us, tHIGH 0.6 us
+    (1, 78, 119, 78, 36),        # fast mode's shortest legal tLOW (faster than 400 kHz)
+    (0, 78, 158, 78, 36),        # equal halves at the same P: 379.7 kHz
 ]
 
 
@@ -407,9 +408,9 @@ MIXED = [(0x50, [0x20, 0xA5, 0x00, 0xFF]), (0x50, [0x20]), (0x50, 4), (0x50, 1)]
 
 
 @pytest.mark.parametrize("fast,P,period,t_low,t_high,su_sta", [
-    (0, 250, 502, 235, 200, 235),        # standard mode, 99.6 kHz: tSU;STA 4.7 us
-    (1, 83, 125, 65, 30, 30),            # fast mode, 400.0 kHz: 0.6 us
-    (1, 65, 99, 65, 30, 30)])
+    (0, 300, 602, 282, 240, 282),        # standard mode, 99.7 kHz: tSU;STA 4.7 us
+    (1, 100, 152, 78, 36, 36),           # fast mode, 394.7 kHz: 0.6 us
+    (1, 78, 118, 78, 36, 36)])
 def test_i2c_rw_register_read(fast, P, period, t_low, t_high, su_sta):
     assert rw_ok(REGISTER_READ, P=P, fast=fast) and rw_ok(MIXED, P=P, fast=fast)
     _, res, _ = run_rw(REGISTER_READ, P=P, fast=fast)
@@ -430,7 +431,7 @@ def test_i2c_rw_random_transactions():
         for _ in range(rng.randint(0, 3)):
             tr.append((0x50, rng.randint(1, 4)) if rng.random() < .6 else
                       (0x50, [rng.randrange(256) for _ in range(rng.randint(1, 3))]))
-        assert rw_ok(tr, P=rng.choice([16, 40, 65, 82]), fast=rng.randint(0, 1),
+        assert rw_ok(tr, P=rng.choice([16, 40, 78, 100]), fast=rng.randint(0, 1),
                      stretch=rng.choice([0, 0, 7, 500]), late=rng.choice([0, 0, 1500])), tr
 
 
@@ -716,11 +717,11 @@ def test_ws2812_frames_meet_the_datasheet(old, hz, P):
 def test_ws2812_generations_need_different_waveforms():
     """A 1's low time must be at most 0.55 us on original parts and at least 0.58 us on
     current ones, so neither build may be used for the other part."""
-    trace = lambda old, P: run_ws2812([[0xA5, 0x3C]], P, 50e6, old)[1].pin_trace(TX)
-    assert ws2812_decode(trace(0, 16), 50e6, WS2812_CURRENT) == ([[0xA5, 0x3C]], [])
-    assert ws2812_decode(trace(1, 20), 50e6, WS2812_ORIGINAL) == ([[0xA5, 0x3C]], [])
-    assert ws2812_decode(trace(0, 16), 50e6, WS2812_ORIGINAL)[1]
-    assert ws2812_decode(trace(1, 20), 50e6, WS2812_CURRENT)[1]
+    trace = lambda old, P: run_ws2812([[0xA5, 0x3C]], P, 60e6, old)[1].pin_trace(TX)
+    assert ws2812_decode(trace(0, 19), 60e6, WS2812_CURRENT) == ([[0xA5, 0x3C]], [])
+    assert ws2812_decode(trace(1, 24), 60e6, WS2812_ORIGINAL) == ([[0xA5, 0x3C]], [])
+    assert ws2812_decode(trace(0, 19), 60e6, WS2812_ORIGINAL)[1]
+    assert ws2812_decode(trace(1, 24), 60e6, WS2812_CURRENT)[1]
 
 
 @pytest.mark.parametrize("old,new", [
@@ -732,5 +733,5 @@ def test_ws2812_tests_catch_planted_bugs(old, new):
     src = (fw.FW_DIR / "ws2812.s").read_text()
     assert src.count(old) == 1
     frames = [[0x12, 0x34, 0x56]]
-    (got, errors), _ = run_ws2812(frames, 16, 50e6, words=assemble(src.replace(old, new), "x"))
+    (got, errors), _ = run_ws2812(frames, 19, 60e6, words=assemble(src.replace(old, new), "x"))
     assert got != frames or errors

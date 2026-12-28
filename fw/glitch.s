@@ -4,7 +4,7 @@
 ; Host setup: P = the delay in cycles from the falling edge as seen inside the chip (2 cycles
 ; after the pin) to the pulse; any byte in the TX FIFO arms one pulse. Aim it at a time when
 ; the line is high: it drives the line low for WIDTH cycles and then high again.
-; WIDTH: 1-63 cycles, 8 by default (160 ns at 50 MHz). Pin: B1, the UART TXD; -D ROW=1 uses
+; WIDTH: 1-63 cycles, 8 by default (133 ns at 60 MHz). Pin: B1, the UART TXD; -D ROW=1 uses
 ; B5. 6 words.
 
 .equ WIDTH 8
