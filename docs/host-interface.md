@@ -19,7 +19,7 @@ The host (the demo board's RP2040, or any SPI master) loads programs, sets up an
 
 ## SPI protocol
 
-Mode 0 (SCK idles low, data sampled on the rising edge), MSB first. The chip synchronises SCK, MOSI and CS_n into its clock domain and detects SCK edges there, so **SCK must be at most core clock / 8** (6.25 MHz at 50 MHz). Every test runs at exactly core clock / 8; faster rates are not claimed.
+Mode 0 (SCK idles low, data sampled on the rising edge), MSB first. The chip synchronises SCK, MOSI and CS_n into its clock domain and detects SCK edges there, so **SCK must be at most core clock / 8** (7.5 MHz at 60 MHz). Every test runs at exactly core clock / 8; faster rates are not claimed.
 
 A transaction is CS_n low, then:
 
@@ -118,7 +118,7 @@ An engine holds 32 words, and the host can put another program into it while the
 
 `python -m shruti load NEW --after OLD.contract.yaml[:P]` proves both programs and prints the wait and these writes. The wait comes from the old contract, which says how long a frame takes and that the lines then stay idle until the next one. RUN = 0 is the state from which the new program's proof starts, so the proof holds after a change too. It is refused if a line that both programs use idles at different levels, and for contracts without frames of a fixed length (SPI, I2C and the UART receiver).
 
-At 50 MHz with SCK at 6.25 MHz, changing the 2 words between 1-Wire bytes and single bits takes 22 us, the 12 words between a reset and either takes 53 us, and a full load of 32 words 99 us.
+At 60 MHz with SCK at 7.5 MHz, changing the 2 words between 1-Wire bytes and single bits takes 18 us, the 12 words between a reset and either takes 44 us, and a full load of 32 words 82 us.
 
 ## Timing
 

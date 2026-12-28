@@ -18,7 +18,7 @@ Measured (commit e44b498 plus this directory, Nov 2026), on the 27 MHz board clo
 | I/O | 19 | 384 |
 | Block RAM | 0 | 46 |
 
-nextpnr's timing estimate is 70.1 MHz, so the board's 27 MHz clock passes and so would the ASIC's 50 MHz through the PLL (not added yet). Cycle counts are core cycles, so programs run unchanged; bit periods (P) and baud rates scale with the clock.
+nextpnr's timing estimate is 70.1 MHz, so the board's 27 MHz clock passes and so would the ASIC's 60 MHz through the PLL (not added yet). Cycle counts are core cycles, so programs run unchanged; bit periods (P) and baud rates scale with the clock.
 
 ## Pins
 
@@ -37,4 +37,4 @@ The first four rows are the pins Sipeed's examples (github.com/sipeed/TangNano-2
 ## Not done yet
 
 - Nothing has run on a board: there is a bitstream and a timing estimate, not a measurement. Nothing about real devices is claimed until hardware runs.
-- The PLL to 50 MHz, the host software on an RP2040, and the tests against a USB-UART adapter, an SPI flash and an I2C sensor (spec milestone, FPGA bring-up 6 Dec 2026).
+- The PLL to 60 MHz, the host software on an RP2040, and the tests against a USB-UART adapter, an SPI flash and an I2C sensor (spec milestone, FPGA bring-up 6 Dec 2026).

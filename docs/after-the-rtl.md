@@ -1,6 +1,6 @@
 # Protocols written after the hardware was finished
 
-The Verilog in `src/` has not changed since commit 733f9ab. Everything on this page was written after that commit, as firmware only, so it shows what the finished chip can be taught rather than what it was designed for. To check: `git diff 733f9ab HEAD -- src/ isa/` prints nothing.
+The Verilog in `src/` has not changed since commit 733f9ab. Everything on this page was written after that commit, as firmware only, so it shows what the finished chip can be taught rather than what it was designed for. To check: `git diff 733f9ab HEAD -- 'src/*.v' isa/` prints nothing. (The clock moved from 50 to 60 MHz on 28 Dec: that is a setting in `src/config.json` and `info.yaml`, not in the Verilog.)
 
 | Protocol | Program | Words of 32 | Proved, for any number of frames | Device model that checks it | On the RTL |
 | --- | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ The timing limits come from the WS2812B and DS18B20 datasheets. DShot has no pub
 
 | Protocol | Reason |
 | --- | --- |
-| Full-speed USB, 12 Mbit/s | 4.17 cycles per bit at 50 MHz. The UART receiver needs 9, and bit stuffing and CRC would come on top |
-| 10BASE-T Ethernet, 10 Mbit/s | 2.5 cycles per half bit: less than one instruction per edge once data is fetched. It needs a hardware serializer |
+| Full-speed USB, 12 Mbit/s | 5 cycles per bit at 60 MHz. The UART receiver needs 9, and bit stuffing and CRC would come on top |
+| 10BASE-T Ethernet, 10 Mbit/s | 3 cycles per half bit: about one instruction per edge once data is fetched. It needs a hardware serializer |
 
 Not written: commands from the PC to a PS/2 device, DShot telemetry replies, SWD and infrared remotes.
