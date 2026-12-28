@@ -33,8 +33,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import protosim as ps
-from .dataset import MIN_EDGES, Dataset, build, build_foreign
+from .dataset import MIN_EDGES, Dataset, build, build_foreign, build_other_can
 from .mlp import CLASSES_N, HIDDEN, Config, Model
+
+CAN = ps.CLASSES.index("CAN")
 
 N_IN = 72
 
@@ -69,6 +71,7 @@ class TrainConfig:
     precision: float = 0.99             # MARGIN target: precision of confident windows
     foreign: int = 200                  # foreign captures for MARGIN (0: none), half held out
     foreign_rate: float = 0.05          # MARGIN target: confident share of foreign windows
+    other_can: int = 280                # captures of CAN at untrained rates for MARGIN, half held out
     per_class_margins: bool = True      # also calibrate one margin per class (EAR_MARGIN_K)
     confident_within: float = 0.0       # give up this much accuracy for confidence (0: none)
 
@@ -282,7 +285,8 @@ def calibrate(logits: np.ndarray, y: np.ndarray, edges: np.ndarray,
 
 
 def calibrate_classes(logits: np.ndarray, y: np.ndarray, precision: float = 0.99,
-                      foreign: Optional[np.ndarray] = None, foreign_rate: float = 0.05
+                      foreign: Optional[np.ndarray] = None, foreign_rate: float = 0.05,
+                      others: Optional[Tuple[np.ndarray, int]] = None, others_rate: float = 0.01
                       ) -> List[int]:
     """Per-class MARGIN (EAR_MARGIN_K): class k's margin is one at which the validation
     windows called k with at least that margin are at least `precision` right. Together the
@@ -290,11 +294,15 @@ def calibrate_classes(logits: np.ndarray, y: np.ndarray, precision: float = 0.99
     they maximise the mean over classes of the share of each class's windows that are
     confident and right (an exact search over classes, a knapsack on foreign windows). A
     class with no acceptable margin gets 255, the most a register holds, and so does every
-    class if no choice meets the foreign budget."""
+    class if no choice meets the foreign budget. `others` are the logits of windows of a kind
+    of bus that training left out, and the class they belong to: each other class may be
+    confident on at most `others_rate` of them."""
     gap, pred = margins(logits), predict(logits)
     fgap = margins(foreign) if foreign is not None and len(foreign) else np.zeros(0, np.int64)
     fpred = predict(foreign) if len(fgap) else np.zeros(0, np.int64)
     budget = int(np.floor(foreign_rate * len(fgap)))
+    ogap, opred, owner = (margins(others[0]), predict(others[0]), others[1]) if others else (
+        np.zeros(0, np.int64), np.zeros(0, np.int64), 0)
     options = []                                   # per class: (margin, foreign cost, value)
     for k in range(CLASSES_N):
         n_k = max(1, int(np.sum(y == k)))
@@ -302,6 +310,8 @@ def calibrate_classes(logits: np.ndarray, y: np.ndarray, precision: float = 0.99
         for m in range(256):
             c = (pred == k) & (gap >= m)
             if c.any() and np.mean(y[c] == k) < precision:
+                continue
+            if k != owner and np.sum((opred == k) & (ogap >= m)) > others_rate * len(ogap):
                 continue
             opts.append((m, int(np.sum((fpred == k) & (fgap >= m))),
                          float(np.sum(c & (y == k))) / n_k))
@@ -345,6 +355,9 @@ class Report:
     balanced_accuracy: Optional[float] = None      # mean of recall, on the test set
     foreign_confident: Optional[float] = None      # confident share of held-out foreign windows
     margins: Optional[List[int]] = None            # per-class MARGIN (EAR_MARGIN_K), if used
+    clock_mhz: Optional[float] = None              # core clock the weights are for
+    other_can: Optional[Dict[str, float]] = None   # held-out CAN at untrained rates: share named
+    #                                                CAN, and share confidently something else
 
 
 def confident_share(logits: np.ndarray, y: np.ndarray, per_class: Sequence[int]) -> float:
@@ -358,7 +371,7 @@ def _restart(args) -> List[tuple]:
     """One restart, as (balanced validation accuracy, accuracy, weights, thresholds, shift,
     confident share). With tc.confident_within, also at the next two shifts: a small shift
     can need margins above 255, the most the register holds, and then nothing is confident."""
-    Xtr, ytr, Xva, yva, cls_idx, tc, seed, Xcal = args
+    Xtr, ytr, Xva, yva, cls_idx, tc, seed, Xcal, Xoth = args
     T1, T2, bias = _train_float(Xtr, ytr, cls_idx, tc, seed)
     s, _ = _best_shift(T1, T2, bias, Xva, yva)
     if tc.sweeps:
@@ -369,7 +382,9 @@ def _restart(args) -> List[tuple]:
         pv, share = predict(L), 0.0
         if tc.confident_within:
             F = None if Xcal is None else int_logits(T1, T2, Xcal, sh, bias)
-            share = confident_share(L, yva, calibrate_classes(L, yva, tc.precision, F, tc.foreign_rate))
+            O = None if Xoth is None else (int_logits(T1, T2, Xoth, sh, bias), CAN)
+            share = confident_share(
+                L, yva, calibrate_classes(L, yva, tc.precision, F, tc.foreign_rate, O))
         out.append((balanced_accuracy(pv, yva), float(np.mean(pv == yva)), T1, T2, bias, sh, share))
     return out
 
@@ -389,7 +404,13 @@ def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = 
         fds = build_foreign(tc.foreign, seed + 2000)
         Xf, gf = np.array(fds.X, dtype=np.int64).reshape(-1, 72), np.array(fds.group)
         Xcal, Xheld = Xf[gf % 2 == 0], Xf[gf % 2 == 1]
-    work = [(Xtr, ytr, Xva, yva, cls_idx, tc, tc.seed + r, Xcal) for r in range(tc.restarts)]
+    Xoth = Xoth2 = None
+    if tc.other_can and CAN in cls_idx:
+        ods = build_other_can(tc.other_can, seed + 3000)
+        Xo, go = np.array(ods.X, dtype=np.int64), np.array(ods.group)
+        Xoth, Xoth2 = Xo[go % 2 == 0], Xo[go % 2 == 1]
+    work = [(Xtr, ytr, Xva, yva, cls_idx, tc, tc.seed + r, Xcal, Xoth)
+            for r in range(tc.restarts)]
     if jobs > 1:                                   # the restarts do not depend on each other
         old = {k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")}
         os.environ.update(dict.fromkeys(old, "1"))  # read when a worker imports numpy
@@ -412,7 +433,8 @@ def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = 
     Lva = int_logits(T1, T2, Xva, shift, bias)
     margin, floor = calibrate(Lva, yva, eva, precision=tc.precision, foreign=Fcal,
                               foreign_rate=tc.foreign_rate)
-    per_class = (calibrate_classes(Lva, yva, tc.precision, Fcal, tc.foreign_rate)
+    others = None if Xoth is None else (int_logits(T1, T2, Xoth, shift, bias), CAN)
+    per_class = (calibrate_classes(Lva, yva, tc.precision, Fcal, tc.foreign_rate, others)
                  if tc.per_class_margins else None)
     model = Model(T1.tolist(), T2.tolist(), Config(shift, margin, floor, MIN_EDGES, per_class),
                   [int(b) for b in bias])
@@ -431,6 +453,12 @@ def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = 
         du = build(max(4, captures_per_class // 3), seed + 1000, unknown)
         lu = int_logits(T1, T2, np.array(du.X, dtype=np.int64), shift, bias)
         ood_unknown = float(np.mean(np.max(lu, axis=1) < floor))
+    held_can = None
+    if Xoth2 is not None:
+        lo = int_logits(T1, T2, Xoth2, shift, bias)
+        po = predict(lo)
+        held_can = {"right": round(float(np.mean(po == CAN)), 4), "confident_wrong":
+                    round(float(np.mean((po != CAN) & (margins(lo) >= mvec[po]))), 4)}
     report = Report(
         classes=list(ps.CLASSES), trained_classes=list(classes),
         windows={c: int(np.sum(np.array(ds.y) == ps.CLASSES.index(c))) for c in classes},
@@ -446,7 +474,7 @@ def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = 
         balanced_accuracy=round(balanced_accuracy(pred, yte), 4),
         foreign_confident=None if Fte is None else round(float(np.mean(
             margins(Fte) >= mvec[predict(Fte)])), 4),
-        margins=per_class)
+        margins=per_class, clock_mhz=ps.CLOCK_HZ / 1e6, other_can=held_can)
     return model, report
 
 
@@ -492,6 +520,10 @@ def report_markdown(r: Report, title: str) -> str:
     if r.foreign_confident is not None:
         lines.append(f"- Confident on {r.foreign_confident:.1%} of held-out foreign windows "
                      "(random edges and clocks)")
+    if r.other_can:
+        lines.append("- CAN at bit rates training does not have (50, 83, 100, 200, 333, 667 and 800 "
+                     f"kbit/s, held out): named CAN on {r.other_can['right']:.0%} of windows, and "
+                     f"confidently something else on {r.other_can['confident_wrong']:.1%}")
     if r.recall:
         lines.append("- Recall per class (test): "
                      + ", ".join(f"{c} {v:.0%}" for c, v in r.recall.items()))

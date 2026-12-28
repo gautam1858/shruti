@@ -87,13 +87,18 @@ def divide(per_file: List[list], seed: int) -> Tuple[List[list], List[int]]:
 
 
 def _simulate(args) -> Dataset:
-    return build(*args)
+    clock_hz, *what = args
+    with ps.at_clock(clock_hz):
+        return build(*what)
 
 
 def teach(recordings: Sequence[Recording], name: str, replace: Optional[str] = None,
           captures: int = 400, seed: int = 1, filter_mode: int = 0,
           prescale: Optional[int] = None, old: Optional[Model] = None,
-          old_names: Sequence[str] = tuple(ps.CLASSES), tc: TrainConfig = RECIPE) -> Taught:
+          old_names: Sequence[str] = tuple(ps.CLASSES), tc: TrainConfig = RECIPE,
+          clock_hz: Optional[float] = None) -> Taught:
+    """`clock_hz` is the core clock the recordings were read at, for the simulated classes."""
+    clock_hz = clock_hz or ps.CLOCK_HZ
     known = name in ps.CLASSES
     if known and replace:
         raise CaptureError(f"{name} is already a class: leave out --replace")
@@ -113,9 +118,11 @@ def teach(recordings: Sequence[Recording], name: str, replace: Optional[str] = N
         raise CaptureError("too few windows to keep some out of training: record for longer")
 
     simulated = [c for c in ps.CLASSES if known or c != replace]
+    if "CAN" not in simulated:
+        tc = with_fields(tc, other_can=0)
     with ProcessPoolExecutor(min(len(simulated), os.cpu_count() or 1)) as pool:
         ds = Dataset()
-        for part in pool.map(_simulate, [(captures, seed, (c,)) for c in simulated]):
+        for part in pool.map(_simulate, [(clock_hz, captures, seed, (c,)) for c in simulated]):
             ds.extend(part)
     # the recordings weigh as much as the class's simulated windows, or the average class's
     share = (ds.y.count(slot) if known else len(ds.y) // len(simulated)) * 0.7
@@ -125,8 +132,9 @@ def teach(recordings: Sequence[Recording], name: str, replace: Optional[str] = N
         parts.append((np.concatenate([X, np.array([w.features for w in extra], dtype=np.int64)]),
                       np.concatenate([y, np.full(len(extra), slot)]),
                       np.concatenate([e, np.array([w.edges for w in extra])])))
-    model, rep = train(captures, seed, ps.CLASSES, tc, ds=ds, parts=parts,
-                       jobs=min(tc.restarts, os.cpu_count() or 1))
+    with ps.at_clock(clock_hz):                     # for the signals that are no class
+        model, rep = train(captures, seed, ps.CLASSES, tc, ds=ds, parts=parts,
+                           jobs=min(tc.restarts, os.cpu_count() or 1))
     swap = lambda c: name if c == ps.CLASSES[slot] else c
     wins = {**rep.windows, ps.CLASSES[slot]: rep.windows[ps.CLASSES[slot]] + total}
     rep = with_fields(rep, classes=names, trained_classes=[swap(c) for c in rep.trained_classes],

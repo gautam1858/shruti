@@ -15,6 +15,7 @@
 
 ```
 python -m shruti train                     # regenerate weights/default.* and REPORT.md
+python -m shruti train --mhz 50 --out w50 --report w50.md            # for a slower core clock
 python -m shruti teach led*.vcd --as WS2812 --replace Manchester     # a bus it does not know
 python -m shruti teach uart*.vcd --as UART                           # more of one it does
 python -m pytest ear
@@ -29,10 +30,12 @@ python -m ear.demo leds
 python -m shruti teach leds/*.vcd --as WS2812 --replace Manchester --out ear/weights/ws2812
 ```
 
-`ear.demo` records the chip's own LED firmware on the instruction set simulator, at the ten bit timings the datasheets allow at 50 MHz. Two of the ten recordings were kept out of training: the taught weights name 118 of their 121 windows, all confidently; the shipped weights, which have no such class, call them Manchester, CAN or UART. The other classes, simulated and held out: UART 80% (83% before), CAN 95% (93%), the rest 98% or more. On 2,784 windows of new frames, 98.9% were right and none was confidently wrong; the 31 it missed, all at the current part's two timings, were called CAN without confidence. `test/test_protocols.py` runs the same weights on the RTL and the netlist.
+`ear.demo` records the chip's own LED firmware on the instruction set simulator, at the 13 bit timings the datasheets allow at 60 MHz. Three of the 13 recordings were kept out of training: the taught weights name all 190 of their windows, 142 of them confidently; the shipped weights, which have no such class, call them CAN or Manchester. The other classes, simulated and held out: UART 82% (80% before), CAN 93% (96%), the rest 98% or more. On 3,650 windows of new frames every one was named right, 77% of them confidently; the rest were flagged as possibly unknown, so the class pins do not show those. At the original part's slowest timings (P = 28 to 30) that is about half. `test/test_protocols.py` runs the same weights on the RTL and the netlist.
+
+**Weights belong to one core clock,** 60 MHz for those here. The interval histograms do not depend on speed, but two features per pin are the shortest and longest interval in cycles, on a log scale. Weights made for 50 MHz and used at 60 name CAN right 18% of the time instead of 90%. For another clock, give `train` or `teach` its `--mhz`.
 
 Two limits to know when recording:
 - Start the Ear, or the recording, after the bus is running. Intervals are measured against the shortest one in the window, so one pulse shorter than any of the bus's own, such as a line pulled low just before the first bit, can change the class of its window. The 3-of-5 filter removes pulses of up to 2 cycles.
 - Sample at a few times the bus's fastest edge rate. A recording that misses pulses teaches a different bus.
 
-Status: the numbers in `REPORT.md` come from simulated buses only; captures of real devices on the FPGA come next. The out-of-distribution flag, a floor on the best logit, flagged almost none of the held-out protocols in the first check. A better unknown-traffic test is open work.
+Status: the numbers in `REPORT.md` come from simulated buses only; captures of real devices on the FPGA come next. The out-of-distribution flag, a floor on the best logit, flags almost none of the held-out protocols, and the confident flag does not catch them either (REPORT.md, last sections). A better unknown-traffic test is open work.

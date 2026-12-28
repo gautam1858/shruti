@@ -63,7 +63,7 @@ class = argmax o_k, lowest k on ties;  confident = best - second >= MARGIN[class
 ood   = best < FLOOR  or  window edges < MIN_EDGES
 ```
 
-**(resolved) Serial schedule and cycle count.** The spec says "one feature per cycle, 8 accumulators" but also "about 700 cycles". Eight accumulators working in parallel would finish in about 80 cycles and need 8 adders. The hardware instead evaluates **one weight per cycle into a single 16-bit accumulator**. The pause is **648 cycles**, 13 us at 50 MHz, with one adder:
+**(resolved) Serial schedule and cycle count.** The spec says "one feature per cycle, 8 accumulators" but also "about 700 cycles". Eight accumulators working in parallel would finish in about 80 cycles and need 8 adders. The hardware instead evaluates **one weight per cycle into a single 16-bit accumulator**. The pause is **648 cycles**, 11 us at 60 MHz, with one adder:
 
 | Pause cycles | Work |
 | --- | --- |
@@ -83,7 +83,7 @@ The class and flags change at the end of the last pause cycle. The Python model 
 
 **Host configuration:** the 4 pin selects, the filter mode, `SHIFT`, `MARGIN` (8-bit, one per class), `FLOOR` (12-bit signed), `MIN_EDGES` (activity gate, 0..256) and the prescaler.
 
-**(new) Per-class margins.** A window is confident when its best logit beats the second by at least the margin of the class it is called, `EAR_MARGIN_K` (0xD0 + k). Writing `EAR_MARGIN` (0xB4) sets all eight, so a host that writes one margin gets the behaviour of one margin; reading it returns class 0's. With one margin for every class, the margin that keeps every class 99% precise and foreign traffic rarely confident is set by the class whose wrong answers come with the largest gaps, and the other classes pay for it. `calibrate_classes` in ear/train.py sets each class's margin against its own validation windows, sharing the 5% foreign budget between classes to maximise the mean share of each class's windows that are confident and right. Cost: 56 more flip-flops and an 8-way byte select on the class.
+**(new) Per-class margins.** A window is confident when its best logit beats the second by at least the margin of the class it is called, `EAR_MARGIN_K` (0xD0 + k). Writing `EAR_MARGIN` (0xB4) sets all eight, so a host that writes one margin gets the behaviour of one margin; reading it returns class 0's. With one margin for every class, the margin that keeps every class 99% precise and foreign traffic rarely confident is set by the class whose wrong answers come with the largest gaps, and the other classes pay for it. `calibrate_classes` in ear/train.py sets each class's margin against its own validation windows, sharing the 5% foreign budget between classes to maximise the mean share of each class's windows that are confident and right. It also holds every other class to at most 1% confident answers on CAN at bit rates that training left out. Cost: 56 more flip-flops and an 8-way byte select on the class.
 
 ## Prescaler
 

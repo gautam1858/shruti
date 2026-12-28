@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from .dataset import MIN_EDGES, auto_prescale
 from .features import MAX_CYCLES, Window, extract
 from .inpath import filter_pins
+from .protosim import CLOCK_HZ
 
 UNIT = {"s": 0, "ms": -3, "us": -6, "ns": -9, "ps": -12, "fs": -15}
 
@@ -95,7 +96,7 @@ def _csv(text: str, path) -> Tuple[List[str], List[Tuple[Fraction, int, int]], F
     return names, changes, (t - start) * Fraction(10) ** UNIT[unit]
 
 
-def read(path, clock_hz: float = 50e6, signals: Optional[Sequence[str]] = None) -> Recording:
+def read(path, clock_hz: float = CLOCK_HZ, signals: Optional[Sequence[str]] = None) -> Recording:
     """One recording. `signals` picks (by name) which of its signals the Ear watches."""
     path = Path(path)
     text = path.read_text(errors="replace")
@@ -139,7 +140,7 @@ def windows(rec: Recording, filter_mode: int = 0, prescale: Optional[int] = None
 
 
 def write_vcd(path, signals: Sequence[str], initial: Sequence[int],
-              edges: Sequence[Tuple[int, int, int]], duration: int, clock_hz: float = 50e6) -> None:
+              edges: Sequence[Tuple[int, int, int]], duration: int, clock_hz: float = CLOCK_HZ) -> None:
     """The other way round: edges in core clock cycles to a VCD file, in 1 ns steps."""
     ns = lambda c: round(Fraction(c) * 10**9 / Fraction(clock_hz))
     ids = [chr(33 + i) for i in range(len(signals))]

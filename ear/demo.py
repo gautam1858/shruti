@@ -2,7 +2,7 @@
 
 The bus is made by the chip's own firmware (fw/ws2812.s, written after the hardware was
 finished) on the instruction set simulator: both builds, at every bit timing its contract's
-device limits allow at 50 MHz, with frames of random length and colours. No class of the
+device limits allow at 60 MHz, with frames of random length and colours. No class of the
 shipped weights is WS2812."""
 
 from __future__ import annotations
@@ -16,10 +16,11 @@ import fw
 from iss import simulate
 
 from .captures import Recording, write_vcd
+from .protosim import CLOCK_HZ
 
 PIN = 1                                                 # B1, where the firmware sends the data
-TIMINGS = [(P, 0) for P in (15, 16)] + [(P, 1) for P in range(18, 26)]     # (P, OLD)
-RESET = 15_000                                          # 300 us at 50 MHz
+TIMINGS = [(P, 0) for P in range(18, 21)] + [(P, 1) for P in range(21, 31)]     # (P, OLD)
+RESET = 18_000                                          # 300 us at 60 MHz
 
 
 def led_data(P: int, old: int, frames: Iterable[Sequence[int]], name: str = "leds") -> Recording:
@@ -52,7 +53,7 @@ def main(folder: str) -> List[Tuple[str, int]]:
         r = led_data(P, old, colours(random.Random(f"{P}/{old}"), 12))
         path = Path(folder) / f"leds_{'old' if old else 'new'}_{P}.vcd"
         write_vcd(path, r.signals, r.initial, r.edges, r.duration)
-        print(f"{path}: {len(r.edges)} edges, {r.duration / 50e3:.0f} ms")
+        print(f"{path}: {len(r.edges)} edges, {r.duration / CLOCK_HZ * 1e3:.0f} ms")
 
 
 if __name__ == "__main__":

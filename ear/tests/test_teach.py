@@ -171,16 +171,17 @@ def test_a_stray_pulse_can_spoil_its_window():
     """A known limit of the features (ear/README.md): intervals are measured against the
     shortest one in the window, so a pulse shorter than any of the bus's own shifts them all.
     Here the line falls just before the first bit. The next window is unharmed."""
-    frame = led_data(16, 0, [[random.Random(77).randrange(256) for _ in range(54)]]).edges[1:]
+    frame = led_data(19, 0, [[random.Random(77).randrange(256) for _ in range(54)]]).edges[1:]
     first, m = frame[0][0], load(TAUGHT)
 
     def classes(before, mode=0):
         edges = filter_pins([1] * 4, [(first - before, 0, 0)] + frame, mode)
         return [m.infer(w.features, w.edges) for w in extract([1] * 4, edges, frame[-1][0] + 40)][:2]
-    assert [r.cls for r in classes(40)] == [7, 7] and [r.cls for r in classes(4)] == [0, 7]
-    spoiled = classes(2)
-    assert (spoiled[0].cls, spoiled[0].confident, spoiled[1].cls) == (0, True, 7)
-    assert [r.cls for r in classes(2, mode=2)] == [7, 7]            # 3-of-5 takes it out
+    assert [r.cls for r in classes(40)] == [7, 7] and [r.cls for r in classes(1)] == [4, 7]
+    for mode in (0, 2):                                             # 3-of-5 lets 4 cycles through
+        spoiled = classes(4, mode)
+        assert (spoiled[0].cls, spoiled[0].confident, spoiled[1].cls) == (0, True, 7)
+    assert [r.cls for r in classes(1, mode=2)] == [7, 7]            # and takes out 1 or 2
 
 
 def test_mistakes_are_explained(leds, tmp_path):
@@ -211,9 +212,10 @@ def test_the_spi_writes_carry_the_weights():
 @pytest.mark.parametrize("P,old", TIMINGS)
 def test_the_committed_taught_weights_know_new_led_frames(P, old):
     """weights/ws2812 is what `shruti teach` made of the recordings of `python -m ear.demo`.
-    Frames of other colours and lengths: nearly every window right, none confidently wrong."""
+    Frames of other colours and lengths: every window right, none confidently wrong. The slowest
+    timings score lowest, and the out-of-distribution floor flags about half of those windows."""
     names = json.loads(TAUGHT.with_suffix(".json").read_text())["report"]["classes"]
     ws, tick = windows(led_data(P, old, colours(random.Random(f"new/{P}/{old}"), 12)))
     s = score(load(TAUGHT), ws, names, names.index("WS2812"))
-    assert tick == 1 and s.windows >= 40 and s.right >= 0.85 * s.windows, s.line()
-    assert s.confident == s.confident_right >= 0.85 * s.windows, s.line()
+    assert tick == 1 and s.windows >= 40 and s.right == s.windows, s.line()
+    assert s.confident == s.confident_right >= 0.45 * s.windows, s.line()

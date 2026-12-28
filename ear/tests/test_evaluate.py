@@ -22,7 +22,7 @@ def test_probe_signals_are_well_formed():
         assert edges == sorted(edges)
         assert all(0 <= t < 100_000 for t, _, _ in edges)
         _alternates(sorted(edges, key=lambda e: (e[1], e[0])))
-    assert ev.pwm(20e3, 0.2, 10_000)[:4] == [(0, 0, 1), (500, 0, 0), (2500, 0, 1), (3000, 0, 0)]
+    assert ev.pwm(20e3, 0.2, 10_000)[:4] == [(0, 0, 1), (600, 0, 0), (3000, 0, 1), (3600, 0, 0)]
     assert {p for _, p, _ in ev.random_edges(random.Random(1), 50, 4, 20_000)} == {0, 1, 2, 3}
 
 
@@ -63,7 +63,7 @@ def test_probes_pick_a_prescaler_and_mark_what_sets_margin():
     rows = ev.probes(ev.shipped(), duration=200_000)
     assert len(rows) == 2 * len(ev.PROBES)
     by = {(name, idle): (P, calib) for name, idle, _, P, calib in rows}
-    assert by[("PWM, 20 kHz, 20% duty", 0)] == (16, False)       # 2 edges per 2,500 cycles
+    assert by[("PWM, 20 kHz, 20% duty", 0)] == (16, False)       # 2 edges per 3,000 cycles
     assert by[("Clock, 1 MHz", 1)] == (1, True)
 
 

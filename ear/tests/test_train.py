@@ -1,10 +1,12 @@
 """Training pipeline: small, fast runs (the full run is `python -m shruti train`)."""
 
+import random
+
 import numpy as np
 import pytest
 
 from ear import protosim as ps
-from ear.dataset import build
+from ear.dataset import OTHER_CAN_RATES, build, build_other_can
 from ear.mlp import Model
 from ear.train import (TrainConfig, _class_weights, _fit_tau, _xent, calibrate, calibrate_classes,
                        int_logits,
@@ -91,10 +93,34 @@ def test_per_class_margins_meet_each_precision_and_share_the_foreign_budget():
     assert calibrate_classes(logits, y, 0.99, foreign[:10], 0.05) == [255] * 8
 
 
+def test_margins_keep_a_class_from_claiming_another_class_at_untrained_speeds():
+    """Class 1 is always right on validation data, so its margin would be 0. But it also takes
+    windows of class 4 at speeds that training left out, with gaps 0..99."""
+    logits, y = np.zeros((80, 8), dtype=int), np.repeat([1, 4], 40)
+    logits[np.arange(80), y] = np.tile(np.arange(40, 80), 2)
+    others = np.zeros((100, 8), dtype=int)
+    others[:, 1] = np.arange(100)
+    assert calibrate_classes(logits, y)[1] == 0
+    m = calibrate_classes(logits, y, others=(others, 4), others_rate=0.3)
+    assert m[1] == 70 and m[0] == m[4] == 0          # 30 of the 100 have a gap of 70 or more
+    assert calibrate_classes(logits, y, others=(others, 1), others_rate=0.3)[1] == 0    # its own
+    assert calibrate_classes(logits, y, others=(others + 200 * np.eye(8, dtype=int)[1], 4))[1] == 255
+
+
+def test_can_at_untrained_rates_is_held_out_by_groups_of_every_rate():
+    ds = build_other_can(14, seed=3)
+    assert set(ds.y) == {ps.CLASSES.index("CAN")} and set(ds.group) == {0, 1}
+    rate = [ps.CLOCK_HZ / m["params"]["period"] for m in ds.meta]
+    assert all(abs(a / b - 1) < 0.006 for a, b in zip(rate, OTHER_CAN_RATES * 2))
+    trained = [ps.CLOCK_HZ / c.params["period"] for c in
+               (ps.can(random.Random(i), duration=20_000) for i in range(40))]
+    assert all(abs(a / b - 1) > 0.05 for a in OTHER_CAN_RATES for b in trained)
+
+
 def test_auto_prescale_picks_the_smallest_tick_that_fills_a_window():
     from ear.dataset import auto_windows
-    fast, info_f = auto_windows("SPI", "t/spi", half=6)               # 4 MHz SCK
-    slow, info_s = auto_windows("UART", "t/uart", period=50_000_000 / 9600)
+    fast, info_f = auto_windows("SPI", "t/spi", half=6)               # 5 MHz SCK
+    slow, info_s = auto_windows("UART", "t/uart", period=ps.CLOCK_HZ / 9600)
     assert info_f["prescale"] == 1 and fast and all(w.edges >= 256 for w in fast)
     assert info_s["prescale"] > 1 and slow
     assert max(w.edges for w in slow) > 24                         # past the activity gate

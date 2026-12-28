@@ -1,10 +1,17 @@
 """Every generator's edge stream decodes back to the payload it encoded."""
 
+import json
 import random
+import re
+from pathlib import Path
 
 import pytest
 
 from ear import protosim as ps
+from ear.dataset import build
+from ear.teach import _simulate
+
+ROOT = Path(__file__).parents[2]
 
 
 def levels(cap):
@@ -204,3 +211,40 @@ def test_pin_assignment():
     init, edges = ps.to_pins(cap, [3, None, 0, 1])
     assert init == [1, 1, 0, 1]
     assert {p for _, p, _ in edges} <= {0, 2, 3}
+
+
+# -- the core clock ------------------------------------------------------------------------
+
+def test_the_whole_project_runs_at_one_clock():
+    """The layout, the datasheet, the test bench, the simulator and the weights: a P value or a
+    set of weights made for one clock is wrong at another."""
+    info = int(re.search(r"clock_hz:\s*(\d+)", (ROOT / "info.yaml").read_text())[1])
+    period = json.loads((ROOT / "src/config.json").read_text())["CLOCK_PERIOD"]
+    bench = re.search(r'Clock\(self\.dut\.clk, (\w+), unit="ps"\)', (ROOT / "test/harness.py").read_text())
+    assert info == ps.CLOCK_HZ == 60_000_000
+    assert 1e9 / period == pytest.approx(info, rel=1e-4)
+    assert 1e12 / int(bench[1]) == pytest.approx(info, rel=1e-4)
+    for weights in ("default", "ws2812"):
+        report = json.loads((ROOT / f"ear/weights/{weights}.json").read_text())["report"]
+        assert report["clock_mhz"] * 1e6 == info, weights
+
+
+@pytest.mark.parametrize("label", ps.CLASSES)
+def test_another_clock_sees_the_same_bus(label):
+    """Twice the clock: the same edges in the same order, the same real time apart."""
+    seen = []
+    for hz in (50_000_000, 100_000_000):
+        with ps.at_clock(hz):
+            cap = ps.generate(label, random.Random(f"{label}/clock"), duration=int(0.02 * hz))
+            t = [0] + [e[0] for e in cap.edges]
+            seen.append([((b - a) / hz * 1e6, *e[1:]) for a, b, e in zip(t, t[1:], cap.edges)])
+    n = min(map(len, seen)) * 9 // 10
+    assert n > 20 and ps.CLOCK_HZ == 60_000_000
+    for (slow, *a), (fast, *b) in zip(seen[0][:n], seen[1][:n]):
+        assert a == b and fast == pytest.approx(slow, abs=0.031)     # an edge rounds to a cycle
+
+
+def test_teaching_simulates_the_other_classes_at_the_recordings_clock():
+    here = build(2, 1, ("CAN",)).X
+    assert _simulate((60e6, 2, 1, ("CAN",))).X == here != _simulate((50e6, 2, 1, ("CAN",))).X
+    assert ps.CLOCK_HZ == 60_000_000                                # and it is put back

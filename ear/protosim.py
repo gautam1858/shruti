@@ -1,8 +1,8 @@
 """Protocol simulator: edge streams for training and testing the Ear.
 
 Each generator returns a Capture: the named lines of one bus, their initial levels, the edges
-as (cycle, line, level) at the 50 MHz core clock, and the payload it encoded (so tests can
-decode the stream and check it). Speeds, gaps, data and protocol options are drawn from the
+as (cycle, line, level) at the core clock, and the payload it encoded (so tests can decode
+the stream and check it). Speeds, gaps, data and protocol options are drawn from the
 caller's random generator; `perturb` adds timing jitter and short glitches afterwards.
 
 Classes (the Ear's output order): UART, SPI, I2C, USB-LS, CAN, JTAG/SWD, PS/2, Manchester.
@@ -13,11 +13,29 @@ from __future__ import annotations
 
 import math
 import random
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-CLOCK_HZ = 50_000_000
+CLOCK_HZ = 60_000_000                          # the core clock (info.yaml); see at_clock
 CLASSES = ["UART", "SPI", "I2C", "USB-LS", "CAN", "JTAG/SWD", "PS/2", "Manchester"]
+
+
+@contextmanager
+def at_clock(hz: float):
+    """The same buses seen by a chip that runs at another clock. Weights belong to one clock:
+    the features keep where a bit time lies between two powers of two cycles."""
+    global CLOCK_HZ
+    old, CLOCK_HZ = CLOCK_HZ, hz
+    try:
+        yield
+    finally:
+        CLOCK_HZ = old
+
+
+def _us(t: float) -> float:
+    """Core clock cycles in t microseconds."""
+    return t * CLOCK_HZ / 1e6
 
 
 @dataclass
@@ -133,7 +151,7 @@ def uart(rng: random.Random, duration: int = 400_000, period: Optional[float] = 
 
 def spi(rng: random.Random, duration: int = 400_000, half: Optional[float] = None,
         mode: Optional[int] = None) -> Capture:
-    H = half or _loguniform(rng, 2, 250)
+    H = half or _loguniform(rng, _us(0.04), _us(5))        # 12.5 MHz to 100 kHz
     mode = rng.randrange(4) if mode is None else mode
     cpol, cpha = mode >> 1, mode & 1
     SCK, MOSI, MISO, CS = range(4)
@@ -181,7 +199,7 @@ def spi(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
 
 def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = None,
         stretch: Optional[bool] = None) -> Capture:
-    H = half or rng.choice([250.0, 62.5, 25.0]) * rng.uniform(0.9, 1.1)
+    H = half or _us(rng.choice([5.0, 1.25, 0.5])) * rng.uniform(0.9, 1.1)    # 100 kHz to 1 MHz
     duty = rng.uniform(0.4, 0.6)                     # fraction of the period SCL is high
     lo, hi = 2 * H * (1 - duty), 2 * H * duty
     stretch = rng.random() < 0.3 if stretch is None else stretch
@@ -189,7 +207,7 @@ def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
     b = _Builder(["SCL", "SDA"], [1, 1])
     transactions = []
     t = rng.uniform(1, 10) * H
-    hold = min(lo / 3, 15.0)
+    hold = min(lo / 3, _us(0.3))
     while True:
         n = rng.randint(1, 6)
         if t + (n + 1) * 9 * (lo + hi) + 10 * H > duration:
@@ -223,9 +241,6 @@ def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
 
 # -- low-speed USB ------------------------------------------------------------------------
 
-USB_LS_BIT = CLOCK_HZ / 1_500_000
-
-
 def _usb_stuff(bits: List[int]) -> List[int]:
     out, ones = [], 0
     for v in bits:
@@ -240,12 +255,12 @@ def _usb_stuff(bits: List[int]) -> List[int]:
 def usb_ls(rng: random.Random, duration: int = 400_000) -> Capture:
     """Low-speed USB on D+/D-: NRZI with bit stuffing, SYNC, PID, payload, SE0 EOPs, and
     keep-alive EOPs every millisecond. Idle is J (D- high)."""
-    Bt = USB_LS_BIT * rng.uniform(0.985, 1.015)       # 1.5% clock tolerance
+    Bt = CLOCK_HZ / 1_500_000 * rng.uniform(0.985, 1.015)       # 1.5% clock tolerance
     DP, DM = 0, 1
     b = _Builder(["D+", "D-"], [0, 1])
     packets = []
     t = rng.uniform(5, 40) * Bt
-    next_keepalive = 50_000.0
+    next_keepalive = _us(1000)
     state = 1                                         # 1 = J, 0 = K
 
     def drive(tt, st):
@@ -259,7 +274,7 @@ def usb_ls(rng: random.Random, duration: int = 400_000) -> Capture:
             drive(t + 2 * Bt, 1)
             state = 1
             t += 3 * Bt
-            next_keepalive += 50_000
+            next_keepalive += _us(1000)
             continue
         nbytes = rng.randint(0, 8)
         data = [rng.randrange(256) for _ in range(nbytes)]
@@ -314,7 +329,7 @@ def _can_stuff(bits: List[int]) -> List[int]:
 
 def can(rng: random.Random, duration: int = 400_000, period: Optional[float] = None) -> Capture:
     """CAN 2.0A frames on the receive line of a transceiver (dominant = 0)."""
-    B = period or rng.choice([400.0, 200.0, 100.0, 50.0]) * rng.uniform(0.995, 1.005)
+    B = period or _us(rng.choice([8.0, 4.0, 2.0, 1.0])) * rng.uniform(0.995, 1.005)
     b = _Builder(["CAN"], [1])
     frames = []
     t = rng.uniform(5, 30) * B
@@ -341,7 +356,7 @@ def can(rng: random.Random, duration: int = 400_000, period: Optional[float] = N
 # -- JTAG / SWD ---------------------------------------------------------------------------
 
 def jtag(rng: random.Random, duration: int = 400_000, half: Optional[float] = None) -> Capture:
-    H = half or _loguniform(rng, 3, 250)
+    H = half or _loguniform(rng, _us(0.06), _us(5))        # 8.3 MHz to 100 kHz
     TCK, TMS, TDI, TDO = range(4)
     b = _Builder(["TCK", "TMS", "TDI", "TDO"], [0, 1, 1, 1])
     tdi_bits = []
@@ -365,7 +380,7 @@ def jtag(rng: random.Random, duration: int = 400_000, half: Optional[float] = No
 
 
 def swd(rng: random.Random, duration: int = 400_000, half: Optional[float] = None) -> Capture:
-    H = half or _loguniform(rng, 3, 250)
+    H = half or _loguniform(rng, _us(0.06), _us(5))        # 8.3 MHz to 100 kHz
     CLK, DIO = 0, 1
     b = _Builder(["SWCLK", "SWDIO"], [0, 1])
     host_bits = []
@@ -405,7 +420,7 @@ def swd(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
 def ps2(rng: random.Random, duration: int = 1_200_000, half: Optional[float] = None) -> Capture:
     """Device-to-host PS/2 frames: DATA changes in the middle of CLK high, the host samples
     on CLK falling."""
-    H = half or rng.uniform(1500, 2500)
+    H = half or _us(rng.uniform(30, 50))
     CLK, DATA = 0, 1
     b = _Builder(["CLK", "DATA"], [1, 1])
     data = []
@@ -431,7 +446,7 @@ def manchester(rng: random.Random, duration: int = 400_000, period: Optional[flo
                pair: Optional[bool] = None) -> Capture:
     """IEEE 802.3 Manchester (0 = high-to-low, 1 = low-to-high at mid-bit), optionally as a
     differential pair, with a 1010... preamble before each burst."""
-    B = period or _loguniform(rng, 8, 2000)
+    B = period or _loguniform(rng, _us(0.16), _us(40))      # 6.25 Mbit/s to 25 kbit/s
     pair = rng.random() < 0.3 if pair is None else pair
     lines = ["TX+", "TX-"] if pair else ["TX"]
     b = _Builder(lines, [1, 0][: len(lines)])

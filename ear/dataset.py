@@ -189,6 +189,28 @@ def build_foreign(captures: int, seed: int, min_edges: int = MIN_EDGES) -> Datas
     return ds
 
 
+# CAN runs at these too, but training has only 125, 250, 500 and 1,000 kbit/s: with eight rates in
+# it, UART lost 13 points of recall (docs/verification-log.md, 28 Dec).
+OTHER_CAN_RATES = (800e3, 2e6 / 3, 1e6 / 3, 200e3, 100e3, 250e3 / 3, 50e3)
+
+
+def build_other_can(captures: int, seed: int) -> Dataset:
+    """CAN at bit rates that are not in training. Like build_foreign, for setting margins: the
+    Ear may miss these, but must not be confident that they are something else."""
+    ds, k = Dataset(), ps.CLASSES.index("CAN")
+    for i in range(captures):
+        rng = random.Random(f"{seed}/other/{i}")
+        rate = OTHER_CAN_RATES[i % len(OTHER_CAN_RATES)] * rng.uniform(0.995, 1.005)
+        ws, info = auto_windows("CAN", f"{seed}/other/{i}", period=ps.CLOCK_HZ / rate)
+        ds.meta.append(info)
+        for w in ws:
+            ds.X.append(w.features)
+            ds.y.append(k)
+            ds.group.append(i // len(OTHER_CAN_RATES))      # one group: a capture at every rate
+            ds.edges.append(w.edges)
+    return ds
+
+
 def build(captures_per_class: int, seed: int, classes: Sequence[str] = tuple(ps.CLASSES),
           min_edges: int = MIN_EDGES, prescale="auto") -> Dataset:
     """Simulated captures cut into windows. prescale="auto" picks each capture's prescaler
