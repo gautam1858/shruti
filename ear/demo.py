@@ -57,4 +57,6 @@ def main(folder: str) -> List[Tuple[str, int]]:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        sys.exit("usage: python -m ear.demo <folder to write the recordings to>")
     main(sys.argv[1])
