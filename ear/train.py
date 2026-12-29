@@ -391,11 +391,13 @@ def _restart(args) -> List[tuple]:
 
 def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = ps.CLASSES,
           tc: TrainConfig = TrainConfig(), unknown: Sequence[str] = (),
-          ds: Optional[Dataset] = None, parts=None, jobs: int = 1) -> Tuple[Model, Report]:
+          ds: Optional[Dataset] = None, parts=None, jobs: int = 1,
+          strangers: Optional[np.ndarray] = None) -> Tuple[Model, Report]:
     """Train on build(captures_per_class, seed, classes), or on `ds` if given (it must be
     that same dataset; ear.evaluate passes it in to reuse the split). `parts` replaces the
     split into training, validation and test (ear.teach, which adds recordings). `jobs`
-    restarts run at the same time."""
+    restarts run at the same time. `strangers` are recorded windows of buses that are no class;
+    they count as much as the simulated foreign ones when the margins are set."""
     ds = ds if ds is not None else build(captures_per_class, seed, classes)
     (Xtr, ytr, _), (Xva, yva, eva), (Xte, yte, ete) = parts or split(ds, seed)
     cls_idx = [ps.CLASSES.index(c) for c in classes]
@@ -404,6 +406,8 @@ def train(captures_per_class: int = 60, seed: int = 1, classes: Sequence[str] = 
         fds = build_foreign(tc.foreign, seed + 2000)
         Xf, gf = np.array(fds.X, dtype=np.int64).reshape(-1, 72), np.array(fds.group)
         Xcal, Xheld = Xf[gf % 2 == 0], Xf[gf % 2 == 1]
+        if strangers is not None and len(strangers):
+            Xcal = np.concatenate([Xcal, strangers[np.arange(len(Xcal)) % len(strangers)]])
     Xoth = Xoth2 = None
     if tc.other_can and CAN in cls_idx:
         ods = build_other_can(tc.other_can, seed + 3000)

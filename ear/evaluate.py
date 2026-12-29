@@ -30,6 +30,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import protosim as ps
+from . import real
 from .dataset import (MIN_EDGES, Dataset, auto_windows, build, capture_windows, clock,
                       random_edges, toggles)
 from .features import MAX_EDGES, PRESCALES, extract
@@ -326,9 +327,48 @@ def _pct(v: float) -> str:
     return "-" if v != v else f"{100 * v:.0f}%"
 
 
+def real_devices(model: Model) -> List[str]:
+    """Report lines: the model on the devices of ear/real.npz that no weights were trained on."""
+    files = real.of(real.load(), real.HELD)
+    rows = [(c or "none of these", real.rate(model, files, c)[0]) for c in [*ps.CLASSES, None]]
+    L = ["## Real devices", "",
+         "Recordings that logic analysers took of real hardware, from the sigrok project's public "
+         "examples (ear/real.yaml, ear/real.py), cut into windows as the chip would. Only devices "
+         "that no weights, margins or thresholds were made with. Every device is one vote: shares "
+         "are taken per device and then averaged. Confident: confident and not flagged unknown. A "
+         "class with one or two devices says little about others.", "",
+         "| Bus | Devices | Recordings | Windows | Right | Confident | Right when confident |",
+         "| --- | --- | --- | --- | --- | --- | --- |"]
+    for name, r in rows:
+        known = name in ps.CLASSES
+        L.append(f"| {name} | {r.devices} | {r.files} | {r.windows} | {_pct(r.right) if known else '-'} | "
+                 f"{_pct(r.shown)} | {_pct(r.shown_right) if known else '-'} |")
+    L += ["", "What the windows were called (rows: the bus, columns: the Ear's answer, sure or not):", "",
+          "| | " + " | ".join(ps.CLASSES) + " |", "|" + "---|" * (CLASSES_N + 1)]
+    for name, r in rows:
+        L.append(f"| {name} | " + " | ".join(_pct(r.said[c]) if r.said[c] else "" for c in ps.CLASSES) + " |")
+    L += ["", "What a host would act on. It takes a name only when three windows in a row are "
+          "confident of it (`listen` in host/shruti_host.py), so this is the first such name in "
+          "each recording. Recordings are short, at most 40 windows here, and many end before "
+          "there is one.", "",
+          "| Bus | Recordings | No name | Right | Wrong | Devices named right at least once | Wrong names |",
+          "| --- | --- | --- | --- | --- | --- | --- |"]
+    for c in [*ps.CLASSES, None]:
+        fs = [f for f in files if f.label == c and len(f.X)]
+        got = [(f.device, real.heard(model, f)) for f in fs]
+        wrong = Counter(n for _, n in got if n and n != c)
+        right = [d for d, n in got if n and n == c]
+        L.append(f"| {c or 'none of these'} | {len(fs)} | {sum(n is None for _, n in got)} | "
+                 f"{len(right) if c else '-'} | {sum(wrong.values())} | "
+                 + (f"{len(set(right))} of {len({f.device for f in fs})}" if c else "-") + " | "
+                 + (", ".join(f"{k} {v}" for k, v in wrong.most_common()) or "") + " |")
+    return L + [""]
+
+
 def markdown(cov, prb, ho: Optional[HeldOut], gap, duration: int = DURATION,
-             captures: int = 20, gap_captures: int = TRAIN_CAPTURES) -> str:
-    L = [MARKER, "", "## Coverage by speed",
+             captures: int = 20, gap_captures: int = TRAIN_CAPTURES,
+             recorded: Sequence[str] = ()) -> str:
+    L = [MARKER, "", *recorded, "## Coverage by speed",
          "",
          f"Every class at fixed speeds across the range the protocol simulator covers, "
          f"{captures} captures per speed, with the shipped weights (up to 40 windows per "
@@ -417,8 +457,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prb = probes(model)
         ho = held_out()
         gap = float_gap(model)
-    md = markdown(cov, prb, ho, gap, **({"duration": 200_000, "captures": 2,
-                                         "gap_captures": 10} if a.quick else {}))
+    md = markdown(cov, prb, ho, gap, recorded=real_devices(model),
+                  **({"duration": 200_000, "captures": 2, "gap_captures": 10} if a.quick else {}))
     if a.write:
         text = REPORT.read_text()
         head = text.split(MARKER)[0].rstrip() + "\n\n"

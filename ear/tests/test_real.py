@@ -1,14 +1,18 @@
 """Recordings of real devices: the sigrok reader, who is held out, and what the shipped weights
 make of them."""
 
+import json
 import zipfile
+from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from ear import protosim as ps
 from ear import real
-from ear.captures import CaptureError, read
+from ear.captures import CaptureError, Recording, read, windows
+from ear.dataset import Dataset
 from ear.evaluate import shipped
 
 
@@ -33,6 +37,8 @@ def test_sigrok_files_become_core_clock_cycles(tmp_path):
     assert read(f, 30e6).edges == [(1, 1, 0), (2, 0, 0), (3, 1, 1)]
     write_sr(f, [[3, 3, 1, 1, 1, 0, 2, 2]], rate="6 MHz", spaced=True)      # one part, other spacing
     assert read(f).edges == [(20, 1, 0), (50, 0, 0), (60, 1, 1)]
+    write_sr(f, [[0, 1]], rate="500 kHz", names=("A",))
+    assert read(f).edges == [(120, 0, 1)]
     write_sr(f, [[0, 3]], names=("", "SDA"))
     assert read(f).signals == ["", "SDA"], "an empty value is empty, not the next line"
 
@@ -112,14 +118,89 @@ def test_training_sees_no_held_out_window(files):
     assert len(strangers) == 40 * 8 and not {x.tobytes() for x in strangers} & held
 
 
-def test_a_device_is_one_vote():
-    """Two devices, one with 9 times the windows of the other."""
-    X = np.zeros((1, 72), np.int64)
+@pytest.mark.parametrize("extra,recorded", [([], True), (["--simulated"], False), (["--mhz", "50"], False)])
+def test_shruti_train_uses_the_recordings_at_60_mhz_only(monkeypatch, tmp_path, extra, recorded):
+    """The windows in real.npz were cut for 60 MHz. Only what reaches the trainer is looked at."""
+    from ear import teach, train
+    from shruti.__main__ import main
+
+    class Enough(Exception):
+        pass
+
+    def look(**kw):
+        got.update(kw)
+        raise Enough
+
+    ds, got = Dataset(), {}
+    for i in range(160):                                     # 20 captures of a window per class
+        ds.X.append([0] * 72), ds.y.append(i % 8), ds.group.append(i), ds.edges.append(256)
+    monkeypatch.setattr(ps, "CLOCK_HZ", ps.CLOCK_HZ)
+    monkeypatch.setattr(teach, "simulate", lambda *args: ds)
+    monkeypatch.setattr(train, "train", look)
+    with pytest.raises(Enough):
+        main(["train", "--out", str(tmp_path / "w"), "--report", str(tmp_path / "r.md"), *extra])
+    assert (got["strangers"] is not None) == recorded
+    assert (sum(len(y) for _, y, _ in got["parts"]) > 160) == recorded
+
+
+def test_a_name_needs_three_confident_windows_in_a_row(files):
+    """Found in the recordings: a window sure of one bus, one sure of another, and a doubtful one."""
+    m, sure, doubt = shipped(), {}, None
+    for x in np.concatenate([f.X for f in files]):
+        r = m.infer(list(x), 256)
+        if r.confident and not r.ood:
+            sure.setdefault(r.cls, x)
+        elif doubt is None:
+            doubt = x
+    (a, A), (b, B) = sorted(sure.items())[:2]
+    hear = lambda *xs, **k: real.heard(m, real.File("", None, "", np.array(xs), np.full(len(xs), 256)), **k)
+    assert hear(A, A, A) == ps.CLASSES[a] and hear(A, A) is None and hear(A, A, agree=2) == ps.CLASSES[a]
+    assert hear(A, A, doubt, A, A) is None and hear(A, A, B, A, B, B) is None
+    assert hear(A, A, B, B, B, A, A, A) == ps.CLASSES[b]
+    m = replace(m, cfg=replace(m.cfg, floor=2047))           # as sure as before, and flagged unknown
+    assert m.infer(list(A), 256).confident and hear(A, A, A) is None
+
+
+def test_the_ear_never_mistakes_a_held_out_device_for_i2c(files):
+    """The one bus that host/demo.py answers on. With the shipped weights the three windows are
+    needed: one alone would make it speak on an RS-485 bus."""
+    m, held = shipped(), [f for f in real.of(files, real.HELD) if len(f.X)]
+    yes = {f.device for f in held if f.label == "I2C" and real.heard(m, f) == "I2C"}
+    others = [f for f in held if f.label != "I2C"]
+    assert len(yes) == 4 and len({(f.label, f.device) for f in others}) == 33
+    assert not [f.path for f in others if real.heard(m, f) == "I2C"]
+    assert [f.device for f in others if real.heard(m, f, agree=1) == "I2C"] == ["modbus_io16do"]
+
+
+def test_the_clips_played_to_the_rtl_are_held_out_and_give_the_same_windows(files):
+    held = {(f.device, f.label, f.path): f for f in real.of(files, real.HELD)}
+    label = {"ad5258": "I2C", "temper": "USB-LS"}
+    clips = json.loads(real.CLIPPED.read_text())
+    assert set(clips) == set(real.CLIPS)
+    for name, clip in clips.items():
+        path, signals, cycles = real.CLIPS[name]
+        assert (clip["path"], clip["signals"]) == (path, signals)
+        t, level, edges = 0, list(clip["initial"]), []
+        for dt, k in clip["edges"]:
+            t, level[k] = t + dt, level[k] ^ 1
+            edges.append((t, k, level[k]))
+        assert t < cycles
+        ws, prescale = windows(Recording(Path(path), signals, clip["initial"], edges, t + 1))
+        n, whole = len(edges) // 256, held[name, label[name], path]
+        assert prescale == whole.prescale == 1 and n >= 3
+        assert [w.features for w in ws[:n]] == whole.X[:n].tolist()
+
+
+def test_a_device_is_one_vote(files):
+    """Two devices, one with 9 times the windows of the other, and only that one named right."""
     m = shipped()
-    said = m.infer([0] * 72, 256).cls
-    label, other = ps.CLASSES[said], ps.CLASSES[(said + 1) % 8]
-    f = lambda d, lab, n: real.File(d, lab, d, np.repeat(X, n, 0), np.full(n, 256))
-    total, rows = real.rate(m, [f("a", label, 9), f("b", label, 1)], label)
-    assert (total.devices, total.windows, total.right) == (2, 10, 1.0)
-    total, _ = real.rate(m, [f("a", other, 9)], other)
-    assert total.right == 0 and total.said[label] == 1.0
+    named = {}
+    for x in np.concatenate([f.X for f in files]):
+        named.setdefault(m.infer(list(x), 256).cls, x)
+    (k, right), (j, wrong) = sorted(named.items())[:2]
+    label, other = ps.CLASSES[k], ps.CLASSES[j]
+    f = lambda d, x, n: real.File(d, label, d, np.repeat(x[None], n, 0), np.full(n, 256))
+    total, rows = real.rate(m, [f("a", right, 9), f("b", wrong, 1)], label)
+    assert (total.devices, total.windows, total.right) == (2, 10, 0.5)
+    assert total.said[label] == total.said[other] == 0.5
+    assert (rows["a"].right, rows["b"].right) == (1, 0)

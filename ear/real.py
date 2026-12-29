@@ -46,6 +46,7 @@ from .protosim import CLASSES, CLOCK_HZ
 
 HERE = Path(__file__).resolve().parent
 WINDOWS = HERE / "real.npz"
+CLIPPED = HERE.parent / "test/recorded.json"
 MIN_SAMPLES, MAX_WINDOWS = 4, 40
 WEIGHT = 0.5                                 # recorded windows in training per simulated one
 FIT, MARGIN, HELD = "train", "margins", "held out"
@@ -241,6 +242,37 @@ def rate(model: Model, files: Sequence[File], label: Optional[str],
     return total, rows
 
 
+def heard(model: Model, f: File, agree: int = 3) -> Optional[str]:
+    """The name the host's `listen` (host/shruti_host.py) would settle on: the first class that
+    `agree` windows in a row are confident of. None if the recording ends first."""
+    name, same = None, 0
+    for c, conf, ood in zip(*answers(model, f)):
+        if not conf or ood:
+            name, same = None, 0
+            continue
+        same = same + 1 if c == name else 1
+        name = c
+        if same >= agree:
+            return CLASSES[c]
+    return None
+
+
+CLIPS = {                                    # held-out devices, for test/test_host.py
+    "ad5258": ("i2c/potentiometer/analog_devices_ad5258/ad5258_read_once_correct_restart_100bytes.sr",
+               ["SDA", "SCL"], 130_000),
+    "temper": ("i2c/rding_temper/rding_temper_i2c_usb_led_sensor_5s.sr", ["DM", "DP"], 60_000)}
+
+
+def clip(root, path: str, signals: Sequence[str], cycles: int) -> Dict:
+    """The start of a recording, edge by edge: [cycles since the edge before, signal]."""
+    rec, at, edges = read(Path(root) / path, signals=signals), 0, []
+    for c, k, _ in rec.edges:
+        if c < cycles:
+            edges.append([c - at, k])
+            at = c
+    return {"path": path, "signals": list(signals), "initial": rec.initial, "edges": edges}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m ear.real")
     p.add_argument("--collect", metavar="DIR", help="cut a checkout of sigrok-dumps into ear/real.npz")
@@ -251,6 +283,8 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     if a.collect:
         save(collect(a.collect, a.jobs))
+        CLIPPED.write_text(json.dumps({n: clip(a.collect, *c) for n, c in CLIPS.items()},
+                                      separators=(",", ":")) + "\n")
     from .train import load as load_weights
     every, model = load(), load_weights(Path(a.weights))
     files = every if a.all else of(every, HELD)

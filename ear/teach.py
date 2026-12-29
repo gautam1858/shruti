@@ -23,6 +23,7 @@ from typing import List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import protosim as ps
+from . import real
 from .captures import CaptureError, Recording, windows
 from .dataset import Dataset, build
 from .mlp import Model
@@ -92,6 +93,15 @@ def _simulate(args) -> Dataset:
         return build(*what)
 
 
+def simulate(clock_hz: float, captures: int, seed: int, classes: Sequence[str]) -> Dataset:
+    """ear.dataset.build, a process per class. The windows are the same, class after class."""
+    ds = Dataset()
+    with ProcessPoolExecutor(min(len(classes), os.cpu_count() or 1)) as pool:
+        for part in pool.map(_simulate, [(clock_hz, captures, seed, (c,)) for c in classes]):
+            ds.extend(part)
+    return ds
+
+
 def teach(recordings: Sequence[Recording], name: str, replace: Optional[str] = None,
           captures: int = 400, seed: int = 1, filter_mode: int = 0,
           prescale: Optional[int] = None, old: Optional[Model] = None,
@@ -120,15 +130,16 @@ def teach(recordings: Sequence[Recording], name: str, replace: Optional[str] = N
     simulated = [c for c in ps.CLASSES if known or c != replace]
     if "CAN" not in simulated:
         tc = with_fields(tc, other_can=0)
-    with ProcessPoolExecutor(min(len(simulated), os.cpu_count() or 1)) as pool:
-        ds = Dataset()
-        for part in pool.map(_simulate, [(clock_hz, captures, seed, (c,)) for c in simulated]):
-            ds.extend(part)
+    ds = simulate(clock_hz, captures, seed, simulated)
+    others = split(ds, seed)
+    if clock_hz == real.CLOCK_HZ and filter_mode == 0:       # what ear/real.npz was cut for
+        # not its buses that are no class: one of them may be the bus being taught
+        others, _ = real.for_training(others, seed, leave_out=[replace] if replace else [])
     # the recordings weigh as much as the class's simulated windows, or the average class's
     share = (ds.y.count(slot) if known else len(ds.y) // len(simulated)) * 0.7
     times = max(1, round(share / len(fit)))
     parts = []
-    for (X, y, e), extra in zip(split(ds, seed), (fit * times, val, held)):
+    for (X, y, e), extra in zip(others, (fit * times, val, held)):
         parts.append((np.concatenate([X, np.array([w.features for w in extra], dtype=np.int64)]),
                       np.concatenate([y, np.full(len(extra), slot)]),
                       np.concatenate([e, np.array([w.edges for w in extra])])))

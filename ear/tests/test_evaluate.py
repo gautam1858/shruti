@@ -67,6 +67,11 @@ def test_probes_pick_a_prescaler_and_mark_what_sets_margin():
     assert by[("Clock, 1 MHz", 1)] == (1, True)
 
 
+def test_the_report_shows_the_shipped_weights_on_real_devices():
+    """The table in REPORT.md is what these weights and these recordings give now."""
+    assert "\n".join(ev.real_devices(ev.shipped())) in ev.REPORT.read_text()
+
+
 def test_float_mlp_learns_a_separable_problem():
     rng = np.random.default_rng(1)
     y = rng.integers(0, 3, 1200)
