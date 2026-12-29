@@ -1078,7 +1078,8 @@ async def watch_rules_by_hand(dut):
 @cocotb.test(skip=GATES)
 async def watch_triggers_on_the_ear(dut):
     """The Ear's OOD flag rising and class-pin changes as trigger sources, with the trained
-    weights on simulated SPI traffic."""
+    weights on simulated SPI traffic. The floor and the margins are set so that every window is
+    unknown, or confident, whatever the weights think of it."""
     chip = await new_chip(dut)
     rng = random.Random(8)
     fired = 0
@@ -1094,6 +1095,8 @@ async def watch_triggers_on_the_ear(dut):
         model = trained_model()
         if src == watchm.SRC_OOD:
             model.cfg.floor = 2047                        # every window OOD
+        else:
+            model.cfg.margins, model.cfg.floor = [0] * 8, -2048     # every window confident
         await chip.load_ear(model)
         await chip.start_ear()
         chip.schedule(chip.k, [(c + 20, p, v) for c, p, v in edges])
