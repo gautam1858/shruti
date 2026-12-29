@@ -1,6 +1,8 @@
 """Recordings of real buses, from a logic analyser, as the Ear would see them.
 
-Reads two kinds of file:
+Reads three kinds of file:
+- sigrok session files (.sr), as PulseView and sigrok-cli save them. A signal without a name
+  of its own is called by its number.
 - VCD (IEEE 1364 value change dump), which sigrok/PulseView and most analysers can export.
   Only 1-bit signals are used; x and z leave a signal at its last level.
 - CSV with a time column first (its header contains "time"; seconds unless the header says
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import re
+import zipfile
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -96,11 +99,59 @@ def _csv(text: str, path) -> Tuple[List[str], List[Tuple[Fraction, int, int]], F
     return names, changes, (t - start) * Fraction(10) ** UNIT[unit]
 
 
-def read(path, clock_hz: float = CLOCK_HZ, signals: Optional[Sequence[str]] = None) -> Recording:
-    """One recording. `signals` picks (by name) which of its signals the Ear watches."""
+def _sigrok(path, want: Optional[Sequence[str]] = None, most: Optional[int] = None
+            ) -> Tuple[List[str], List[Tuple[Fraction, int, int]], Fraction]:
+    """A session file is a zip: `metadata` names the signals and the sample rate, and the files
+    logic-1-1, logic-1-2, ... (or one logic-1) hold `unitsize` bytes per sample, signal 1 in
+    the lowest bit. Only the changes of the signals in `want` are kept, and the parts after the
+    one with the `most`-th change are not read."""
+    import numpy as np
+    try:
+        with zipfile.ZipFile(path) as z:
+            about = z.read("metadata").decode(errors="replace")
+
+            def get(key, default=""):
+                m = re.search(rf"^[ \t]*{key}[ \t]*=[ \t]*(.*?)[ \t\r]*$", about, re.M)
+                return m[1] if m else default
+            stem, size = get("capturefile"), int(get("unitsize", "1"))
+            rate = re.fullmatch(r"([\d.]+)\s*([kMG]?)Hz", get("samplerate"))
+            if not stem or not rate or not float(rate[1]):
+                raise CaptureError(f"{path}: no logic signals, or no sample rate")
+            hz = Fraction(rate[1]) * {"": 1, "k": 10**3, "M": 10**6, "G": 10**9}[rate[2]]
+            signals = sorted((int(n) - 1, name) for n, name in re.findall(
+                r"^[ \t]*probe(\d+)[ \t]*=[ \t]*(.*?)[ \t\r]*$", about, re.M))
+            part = re.compile(re.escape(stem) + r"(?:-(\d+))?")
+            parts = sorted((int(m[1] or 0), n) for n in z.namelist() if (m := part.fullmatch(n)))
+            changes, at, last = [], 0, None
+            for _, name in parts:
+                raw = np.frombuffer(z.read(name), np.uint8)
+                raw = raw[:len(raw) // size * size].reshape(-1, size)
+                for i, (bit, signal) in enumerate(signals):
+                    if want and signal not in want:
+                        continue
+                    level = raw[:, bit // 8] >> bit % 8 & 1
+                    before = np.concatenate(([level[0] ^ 1 if last is None else
+                                              last[bit // 8] >> bit % 8 & 1], level[:-1]))
+                    changes += [(at + int(n), i, int(level[n])) for n in np.flatnonzero(level != before)]
+                if len(raw):
+                    at, last = at + len(raw), raw[-1]
+                if most is not None and len(changes) > most + len(signals):
+                    break
+    except (KeyError, IndexError, zipfile.BadZipFile) as e:
+        raise CaptureError(f"{path}: not a sigrok session file ({e})") from None
+    return [s for _, s in signals], [(n / hz, i, v) for n, i, v in sorted(changes)], at / hz
+
+
+def read(path, clock_hz: float = CLOCK_HZ, signals: Optional[Sequence[str]] = None,
+         most: Optional[int] = None) -> Recording:
+    """One recording. `signals` picks (by name) which of its signals the Ear watches, and `most`
+    ends the recording after that many edges."""
     path = Path(path)
-    text = path.read_text(errors="replace")
-    names, changes, end = (_vcd if path.suffix.lower() == ".vcd" else _csv)(text, path)
+    if path.suffix.lower() == ".sr":
+        names, changes, end = _sigrok(path, signals, most)
+    else:
+        text = path.read_text(errors="replace")
+        names, changes, end = (_vcd if path.suffix.lower() == ".vcd" else _csv)(text, path)
     want = list(signals) if signals else names
     missing = [s for s in want if s not in names]
     if missing:
@@ -122,7 +173,10 @@ def read(path, clock_hz: float = CLOCK_HZ, signals: Optional[Sequence[str]] = No
             level[k] = v
     # two changes in one cycle: a pulse shorter than a cycle, which the chip may not see
     edges = sorted((c, k, vs[-1]) for (c, k), vs in last.items() if len(vs) % 2)
-    return Recording(path, want, initial, edges, round(end * clock))
+    duration = round(end * clock)
+    if most is not None and len(edges) > most:
+        edges, duration = edges[:most], edges[most][0]
+    return Recording(path, want, initial, edges, duration)
 
 
 def windows(rec: Recording, filter_mode: int = 0, prescale: Optional[int] = None,

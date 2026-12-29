@@ -1,0 +1,155 @@
+# Which recordings of real devices ear/real.py runs the Ear on, what each one is, and which of
+# its signals are the bus. The files are the sigrok project's example captures
+# (https://github.com/sigrokproject/sigrok-dumps, "released into the public domain by their
+# authors"), taken with logic analysers from real hardware; they are not copied here.
+#
+# One entry is one device or one bench set-up, the unit that is counted and that is held out of
+# training. `files` are patterns under the collection. Left out, on purpose:
+# - files their README calls generated (lin_generated, midi/artifically_generated, nrf24l01-test-*,
+#   nes_gamepad_generated, graycode, morse) or simulated;
+# - files whose metadata has no usable sample rate (ad7920 5 Hz, adxl345 2 mHz, ltc2607 1 Hz);
+# - parts of a bus that is not the class: dual and quad SPI, cJTAG.
+commit: 0ad13477abc959d37fc9a5acbd23901c371c9c76
+
+classes:
+  UART:
+    amulet_lcd: {files: uart/amulet_lcd/*, signals: [Pin 1, Pin 3]}
+    atmega_counter: {files: uart/counter/*, signals: [tx]}
+    es51978_meter: {files: uart/cyrustek_es51978/*, signals: [RX]}
+    ampel64: {files: uart/errors/ampel64_*_ok.sr, signals: [RX, TX]}
+    stm32_hello: {files: uart/hello_world/*/*, signals: [TX]}
+    kern_scale: {files: uart/kern_ew_6200-2nm/*, signals: [RX]}
+    max3232: {files: uart/maxim_max3232e/*, signals: [MAX3232E DIN1]}
+    wii_keyboard_midi: {files: uart/midi/rockband_wireless_keyboard_wii/*, signals: [RX]}
+    midi_player: {files: uart/midi/falcosoft_midi_player_3/*, signals: [CH1]}
+    modbus_io16do: {files: uart/modbus_rtu/brainchild_io_16do/*, signals: ["0", "1"]}
+    modbus_flowmeter: {files: uart/modbus_rtu/flowmeter/*, signals: [RXTX]}
+    modbus_wizmodbus: {files: uart/modbus_rtu/wizmodbus/*, signals: [RX, TX]}
+    pn532: {files: uart/nfc/pn532/*, signals: [RX, TX]}
+    pan1321: {files: uart/panasonic_pan1321/*, signals: [TX, RX]}
+    pan1321_link: {files: uart/panasonic_pan1321/sender_and_receiver/*, signals: [Recv PAN1321/FTDI TX, Recv PAN1321/FTDI RX]}
+    toim4243: {files: uart/toim4243/*, signals: [TOIM4243 RD_232, TOIM4243 TD_232]}
+    sl814_meter: {files: uart/tondaj_sl-814/*, signals: [RX, TX]}
+    ebook_reader: {files: uart/trekstor_ebr30_a/*, signals: [TX]}
+    ut_d04_cable: {files: uart/uni-t_ut-d04_cable/*, signals: [RX, TX]}
+    ut61e_meter: {files: uart/uni-t_ut61e/*, signals: [SDO]}
+    va18b_cable: {files: uart/v_and_a_va18b_cable/*, signals: [TX, RX]}
+    vc940_meter: {files: uart/voltcraft_vc940/*, signals: [M430F149 UTXD1, M430F149 URXD1]}
+    gps_mtk3339: {files: uart/gps/mtk3339/*, signals: [TX]}
+    rdm630: {files: rfid/*/rdm630/*, signals: [RX]}
+  SPI:
+    ade7758: {files: spi/ade7758/*, signals: [CLK, MISO, MOSI]}
+    adf4351: {files: spi/adf4351/*, signals: ["CS#", MOSI, CLK]}
+    adns5020: {files: spi/adns5020/*, signals: [SDIO, SCK, NCS]}
+    usbee_modes: {files: spi/allmodes/*, signals: [MOSI, MISO, CLK, "CS#"]}
+    cc1101: {files: spi/cc1101/*, signals: [MOSI, MISO, CLK, CS]}
+    enc28j60: {files: spi/enc28j60/*, signals: [MOSI, MISO, CLK, CS]}
+    ltc2422: {files: spi/ltc2422/*, signals: ["0", "1", "2"]}
+    max3420e: {files: spi/max3420e/*/*, signals: [MOSI, MISO, CLK, "CS#"]}
+    max7219: {files: spi/max7219/*, signals: [MOSI, CLK, "CS#"]}
+    max7301: {files: spi/max7301/*, signals: [MOSI, MISO, CLK, CS]}
+    mrf24j40_ecg: {files: spi/mrf24j40/ecg/*, signals: [SDI, SDO, SCK, "CS#"]}
+    mrf24j40_sensormote: {files: spi/mrf24j40/sensormote/*, signals: [SDI, SDO, SCK, nCS]}
+    mx25l1605d: {files: spi/mx25l1605d/*, signals: ["CS#", MISO, SCLK, MOSI]}
+    nrf24l01: {files: spi/nrf24l01/nrf24l01-communication.sr, signals: [rpi_CSN, rpi_CLK, rpi_MOSI, rpi_MISO]}
+    atmega32: {files: spi/spi_atmega32/*, signals: ["0", "1", "2"]}
+    at25sf041: {files: spi/spiflash/adesto_at25sf041/*, signals: [clk, mosi, cs, miso]}
+    at45db161e: {files: spi/spiflash/adesto_at45db161e/*, signals: [CLK, MOSI, CS, MISO]}
+    fm25q32: {files: spi/spiflash/fidelix_fm25q32/cmd/*, signals: [CLK, MISO, MOSI, "CS#"]}
+    mx25l1605d_cmd: {files: spi/spiflash/macronix_mx25l1605d/cmd/*, signals: ["CS#", MISO, CLK, MOSI]}
+    w25q80d: {files: spi/spiflash/winbond_w25q80d/*, signals: [CS, CLK, MOSI, MISO]}
+    ssi32: {files: spi/ssi32/*, signals: [MOSI, MISO, CLK, "CS#"]}
+    wordwidths: {files: spi/wordwidths/*, signals: [CLK, MOSI, "CS#"]}
+    x2444m: {files: spi/x2444m/*, signals: [CLK, MOSI, MISO, CS]}
+    isp_atmega328p: {files: avr_isp/atmega328p/*, signals: [MOSI, MISO, SCK]}
+    isp_atmega88: {files: avr_isp/atmega88/*, signals: [MOSI, MISO, SCK]}
+    isp_atmega8: {files: avr_isp/atmega8L/*, signals: [MOSI, MISO, CLK]}
+    sdcard_cmds: {files: sdcard/spi_mode/cmds/*, signals: [MOSI, MISO, CLK, "CS#"]}
+    sdcard_xmore: {files: sdcard/spi_mode/xmore_512mb/*, signals: [MOSI, MISO, CLK, "CS#"]}
+    ssd1306_oled: {files: display/ssd1306/*, signals: [CLK, MOSI, CS]}
+    st7735_lcd: {files: display/st7735/*, signals: [SCLK, MOSI, CS]}
+  I2C:
+    a2_writes: {files: i2c/a2_dummy_write/*, signals: [SCL, SDA]}
+    atsha204a: {files: i2c/crypto/microchip_atsha204a/*, signals: [SDA, SCL]}
+    edid_displays: {files: i2c/edid/*, signals: [scl, sda]}
+    edid_acer: {files: i2c/edid/*, signals: [SCL, SDA]}
+    at24c128: {files: i2c/eeprom_24xx/atmel_at24c128/*, signals: [SDA, SCL]}
+    at24c16c: {files: i2c/eeprom_24xx/atmel_at24c16c/*, signals: [SDA, SCL]}
+    attiny13: {files: i2c/eeprom_24xx/attiny13_i2c/*, signals: [PB1/SDA, PB2/SCL]}
+    24aa025uid: {files: i2c/eeprom_24xx/microchip_24aa025uid/*, signals: [SDA, SCL]}
+    24lc02b: {files: i2c/eeprom_24xx/microchip_24lc02b/*, signals: [SDA, SCL]}
+    24lc64: {files: i2c/eeprom_24xx/microchip_24lc64/*, signals: [SDA, SCL]}
+    cat24c256: {files: i2c/eeprom_24xx/onsemi_cat24c256/*, signals: [SDA, SCL]}
+    sla24c02: {files: i2c/eeprom_24xx/siemens_sla24c02-s-3/*, signals: [SDA, SCL]}
+    m24c02: {files: i2c/eeprom_24xx/st_m24c02/*, signals: [SDA, SCL]}
+    x24c02: {files: i2c/eeprom_24xx/xicor_x24c02/*, signals: [SDA, SCL]}
+    gigabyte_spd: {files: i2c/gigabyte_6vle-vxl_i2c/*, signals: ["0", "3"]}
+    hdcp: {files: i2c/hdcp/*/*, signals: [D0, D1]}
+    mlx90614: {files: i2c/melexis_mlx90614/*, signals: ["5", "7"]}
+    mcp23017: {files: i2c/microchip_mcp23017/*, signals: [SDA, SCL]}
+    transceivers: {files: i2c/network-transceivers/*, signals: [SCL, SDA]}
+    pca9571: {files: i2c/nxp_pca9571/*, signals: [SDA, SCL]}
+    ad5258: {files: i2c/potentiometer/*/*, signals: [SDA, SCL]}
+    temper: {files: i2c/rding_temper/*, signals: [SDA, SCL]}
+    bh1750: {files: i2c/rohm_bh1750/*, signals: [SDA, SCL]}
+    ds1307: {files: i2c/rtc_dallas_ds1307/*, signals: [SDA, SCL]}
+    ds3231: {files: i2c/rtc_dallas_ds3231/*, signals: [SDA, SCL]}
+    epson_8564: {files: i2c/rtc_epson_8564je/*, signals: [SDA, SCL]}
+    sht2x: {files: i2c/sensirion_sht2x/*, signals: [SDA, SCL]}
+    sht3x: {files: i2c/sensirion_sht3x/*, signals: [SDA, SCL]}
+    tca6408a: {files: i2c/ti_tca6408a/*, signals: [SDA, SCL]}
+    ebook_reader: {files: i2c/trekstor_ebr30_a/*, signals: [SDA, SCL]}
+    wii_nunchuk: {files: i2c/wii_nunchuk/*, signals: [SDA, SCL]}
+    ssd1306_oled: {files: display/ssd1306/*, signals: [SDA, SCL]}
+    vc940_eeprom: {files: uart/voltcraft_vc940/*, signals: [24LC515 SDA, 24LC515 SCL]}
+  CAN:
+    mcp2515: {files: can/microchip_mcp2515dm-bm/*, signals: [CAN_RX]}
+    nmea2000: {files: can/nmea2000/*/*, signals: ["0"]}
+  JTAG/SWD:
+    ejtag: {files: jtag/ejtag/example/*, signals: [TCK, TMS, TDI, TDO]}
+    tonga2: {files: jtag/glyn_tonga2/*, signals: [TCK, TMS, TDI, TDO]}
+    mcb2140: {files: jtag/keil_mcb2140/*, signals: [TCK, TMS, TDI, TDO]}
+    stm32_h103: {files: jtag/olimex_stm32-h103/*, signals: [TCK, TMS, TDI, TDO]}
+    swd_ftdi: {files: swd/ftdi_openocd/*, signals: [swclk, swdio]}
+    swd_stlink: {files: swd/stlink_openocd/*, signals: [swclk, swdio]}
+    swd_stlinkv2: {files: swd/stlinkv2_win_utility/*, signals: [SWCLK, SWDIO]}
+  PS/2:
+    keyboard: {files: ps2/keyboard/*, signals: [Clock, Data]}
+  Manchester:
+    em4100_card: {files: rfid/em410*/rdm630/*, signals: [RFID]}
+    dali: {files: dali/rako_rsrdali/*, signals: [D0]}
+    rc5_remote: {files: ir/rc-5/hama_8in1/*, signals: [IR Toy IRDETECT]}
+  USB-LS:            # told from full speed by the shortest pulse: 667 ns, not 83 ns
+    mwk01_keyboard: {files: usb/hid/keyboard_mouse_combo/riitek_rt-mwk01/*, signals: ["1", "2"]}
+    rx250_mouse: {files: usb/hid/mouse/logitech_rx250/*, signals: [David Prowse, Demi Moore]}
+    lowspeed_setup: {files: usb/setup/usb_reset_and_setup_lowspeed.sr, signals: [DM, DP]}
+    temper: {files: i2c/rding_temper/*, signals: [DM, DP]}
+
+# Buses that are none of the 8 classes: a confident answer on one of these is wrong.
+foreign:
+  usb_fs_cp2102: {files: usb/cdc/silabs_cp2102/*, signals: [D-, D+]}
+  usb_fs_dfu: {files: usb/dfu/stm32_dfu_install/*, signals: [dm, dp]}
+  usb_fs_mk220: {files: usb/hid/keyboard_mouse_combo/logitech_mk220/*, signals: ["1", "2"]}
+  usb_fs_cp2110: {files: usb/hid/serial/*, signals: [DM, DP]}
+  onewire_ds18b20: {files: onewire/ds18b20/*, signals: ["0"]}
+  onewire_ds2432: {files: onewire/ds2432/*, signals: [OWR]}
+  onewire_ibutton: {files: onewire/ibutton/*/*, signals: [OWR]}
+  onewire_sockit: {files: onewire/sockit_owm/*, signals: [OWR]}
+  dht11: {files: am230x/dht11/*, signals: [SDA]}
+  am2301: {files: am230x/am2301/*, signals: [SDA]}
+  am2302: {files: am230x/am2302/tests/*, signals: [SDA]}
+  neopixel24: {files: led/ws2812b_neopixel24/*, signals: [DATA_IN]}
+  ws281x: {files: led/ws281x/*, signals: [UNI1]}
+  ws281x_rgbw: {files: led/ws281x_rgbw/*, signals: [D0]}
+  dcc_railway: {files: dcc/easycontrol/*, signals: [Data]}
+  ir_nec: {files: ir/nec/joy-it_sbc-irc01/*, signals: [IR]}
+  spdif: {files: spdif/more/*, signals: [D6]}
+  spdif_24: {files: spdif/more/*, signals: ["6"]}
+  i2s: {files: i2s/*/*, signals: [CLOCK, FRAME, DATA]}
+  sd_native: {files: sdcard/sd_mode/imx6_quad/*, signals: [CLK, CMD, DAT0, DAT1]}
+  mdio_lan8720a: {files: mdio/lan8720a/*, signals: [MDC, MDIO]}
+  mdio_dp83848: {files: mdio/dp83848cvv/*, signals: [MDC, MDIO]}
+  lcd_hd44780: {files: display/hd44780/*, signals: [RS, E, D4, D5]}
+  caliper: {files: caliper/*, signals: [DATA, CLK]}
+  cec: {files: cec/*, signals: [CEC]}
+  sent: {files: sent/*, signals: ["0"]}
