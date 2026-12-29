@@ -78,6 +78,7 @@ No silicon, no board and no real device on a wire yet. The Ear has been scored o
 | `watch/` | Watch: definition and reference model |
 | `host/` | MicroPython software for the microcontroller next to the chip, and the listen-then-answer demo |
 | `verify/` | Formal properties, planted-bug runs, the signoff gate |
+| `synth/` | Early synthesis estimates with Yosys |
 | `fpga/` | Tang Nano 20K build at 60 MHz (61% of LUTs, 68 MHz estimated); not yet run on a board |
 
 ## Build and test
