@@ -13,7 +13,7 @@ ACK, NACK = 0x00, 0xFF
 
 def i2c_register_host(address, regs, delay):
     """The host of the two target engines, answering as a register file at one address: it reads
-    both RX FIFOs, as the RP2040 does, and writes each answer `delay` cycles later."""
+    both RX FIFOs, as a microcontroller does, and writes each answer `delay` cycles later."""
     class Host(Device):
         def __init__(self):
             self.seen = [0, 0]

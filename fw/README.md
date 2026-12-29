@@ -33,7 +33,7 @@ Every program defaults to Tiny Tapeout's recommended Pmod pinout (https://tinyta
 | PS/2 (`ps2_device`) | CLK B2, DATA B3 | CLK B6, DATA B7 |
 | 1-Wire (`onewire`) | B0 | B4 |
 
-The demo board's RP2040 can emulate an SPI RAM on the SPI top row. Any other pin is a one-line change to the program's `.pin` directives.
+The demo board's microcontroller can emulate an SPI RAM on the SPI top row. Any other pin is a one-line change to the program's `.pin` directives.
 
 ```python
 import fw

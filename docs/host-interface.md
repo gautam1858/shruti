@@ -1,6 +1,6 @@
 # Host interface
 
-The host (the demo board's RP2040, or any SPI master) loads programs, sets up and starts the Event Machines, feeds their TX FIFOs and drains their RX FIFOs over a 3-wire SPI port. RTL: `src/shruti_spi.v` and the register map in `src/project.v`. Tests: `test/test.py` through the harness in `test/harness.py`.
+The host (the demo board's microcontroller, or any SPI master) loads programs, sets up and starts the Event Machines, feeds their TX FIFOs and drains their RX FIFOs over a 3-wire SPI port. RTL: `src/shruti_spi.v` and the register map in `src/project.v`. Tests: `test/test.py` through the harness in `test/harness.py`.
 
 ## Pins
 
