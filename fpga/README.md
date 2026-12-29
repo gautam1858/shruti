@@ -8,17 +8,20 @@ sh fpga/tangnano20k/build.sh        # from the repo root; writes fpga/tangnano20
 
 The `fpga` workflow builds it on every push and keeps the bitstream and the logs.
 
-Measured (commit e44b498 plus this directory, Nov 2026), on the 27 MHz board clock:
+The core runs at the ASIC's 60 MHz, which a PLL makes from the board's 27 MHz oscillator, so programs, bit periods (P) and the Ear's weights are the same as the chip's. The chip stays in reset until the PLL has locked.
+
+Measured (RTL of commit e778b41, 29 Dec 2026):
 
 | Resource | Used | Of |
 | --- | --- | --- |
-| LUT4 | 12,483 (60%) | 20,736 |
+| LUT4 | 12,700 (61%) | 20,736 |
 | Flip-flops | 3,893 (25%) | 15,552 |
-| ALU | 3,462 (22%) | 15,552 |
+| ALU | 3,488 (22%) | 15,552 |
 | I/O | 19 | 384 |
 | Block RAM | 0 | 46 |
+| PLL | 1 | 2 |
 
-nextpnr's timing estimate is 70.1 MHz, so the board's 27 MHz clock passes and so would the ASIC's 60 MHz through the PLL (not added yet). Cycle counts are core cycles, so programs run unchanged; bit periods (P) and baud rates scale with the clock.
+nextpnr's estimate after routing is 68.0 MHz against the 60 MHz it was asked for, and the build fails if a later one falls short. The estimate moves by several MHz from one run to the next: the same RTL constrained to 27 MHz gave 70.1 MHz in November and 58.1 MHz in December. Open Gowin timing data is not signoff; if a board misbehaves at 60 MHz, slow the clock first.
 
 ## Pins
 
@@ -37,4 +40,6 @@ The first four rows are the pins Sipeed's examples (github.com/sipeed/TangNano-2
 ## Not done yet
 
 - Nothing has run on a board: there is a bitstream and a timing estimate, not a measurement. Nothing about real devices is claimed until hardware runs.
-- The PLL to 60 MHz, the host software on an RP2040, and the tests against a USB-UART adapter, an SPI flash and an I2C sensor (spec milestone, FPGA bring-up 6 Dec 2026).
+- The PLL settings are Apicula's own (`gowin_pll`), not checked on a board.
+- The host is a Raspberry Pi Pico with the MicroPython files in `host/`, wired to the four host SPI pins. That software has only driven the RTL in simulation (`test/test_host.py`).
+- The tests against a USB-UART adapter, an SPI flash and an I2C sensor (spec milestone, FPGA bring-up 6 Dec 2026).

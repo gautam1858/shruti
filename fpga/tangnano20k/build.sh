@@ -12,6 +12,6 @@ SRC="src/project.v src/shruti_em.v src/shruti_spi.v src/shruti_ear.v src/shruti_
 "$YOSYS" -q -l "$OUT/synth.log" -p "read_verilog -sv $SRC fpga/tangnano20k/top.v; synth_gowin -top top -json $OUT/shruti.json"
 "$NEXTPNR" --json "$OUT/shruti.json" --write "$OUT/pnr.json" \
   --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=fpga/tangnano20k/shruti.cst \
-  --freq 27 --log "$OUT/pnr.log"
+  --freq 60 --log "$OUT/pnr.log"
 gowin_pack -d GW2A-18C -o "$OUT/shruti.fs" "$OUT/pnr.json"
 echo "bitstream: $OUT/shruti.fs"

@@ -2,9 +2,9 @@
  * Copyright (c) 2026 Gautam Ramachandra
  * SPDX-License-Identifier: Apache-2.0
  *
- * Shruti on a Sipeed Tang Nano 20K (GW2AR-18C): the same RTL as the ASIC (src/), clocked
- * from the board's 27 MHz oscillator. Cycle counts are core cycles, so programs run
- * unchanged; bit periods (P) and baud rates scale with the clock. Pins are in shruti.cst.
+ * Shruti on a Sipeed Tang Nano 20K (GW2AR-18C): the same RTL as the ASIC (src/) at the same
+ * 60 MHz, which a PLL makes from the board's 27 MHz oscillator, so programs, bit periods (P)
+ * and the Ear's weights are the chip's. Pins are in shruti.cst.
  */
 
 `default_nettype none
@@ -29,9 +29,21 @@ module top (
     output wire [5:0] led_n
 );
 
-  // Reset: two flops so the button's release is synchronous.
-  reg [1:0] rst_sync = 2'b00;
-  always @(posedge clk27) rst_sync <= {rst_sync[0], !btn_rst};
+  // 27 MHz / 9 = 3 MHz at the phase detector, x 20 = 60 MHz out, x 16 = 960 MHz in the VCO.
+  // Settings from Apicula's `gowin_pll -d "GW2AR-18 C8/I7" -i 27 -o 60`.
+  wire clk60, locked;
+  rPLL #(
+      .FCLKIN("27"), .IDIV_SEL(8), .FBDIV_SEL(19), .ODIV_SEL(16), .DYN_SDIV_SEL(2)
+  ) u_pll (
+      .CLKIN(clk27), .CLKOUT(clk60), .LOCK(locked), .CLKFB(1'b0), .RESET(1'b0), .RESET_P(1'b0),
+      .FBDSEL(6'b0), .IDSEL(6'b0), .ODSEL(6'b0), .PSDA(4'b0), .DUTYDA(4'b0), .FDLY(4'b0));
+
+  // Reset until the PLL has locked and the button is up; two flops, so the release is synchronous.
+  wire       go = locked && !btn_rst;
+  reg  [1:0] rst_sync = 2'b00;
+  always @(posedge clk60 or negedge go)
+    if (!go) rst_sync <= 2'b00;
+    else rst_sync <= {rst_sync[0], 1'b1};
   wire rst_n = rst_sync[1];
 
   wire [7:0] uo_out, uio_out, uio_oe;
@@ -43,7 +55,7 @@ module top (
       .uio_out(uio_out),
       .uio_oe (uio_oe),
       .ena    (1'b1),
-      .clk    (clk27),
+      .clk    (clk60),
       .rst_n  (rst_n));
 
   genvar i;
