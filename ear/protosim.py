@@ -110,11 +110,60 @@ def _loguniform(rng: random.Random, lo: float, hi: float) -> float:
     return math.exp(rng.uniform(math.log(lo), math.log(hi)))
 
 
+def _traffic(rng: random.Random, empty: float = 0.05):
+    """A source of data bytes. Buses rarely carry random data: they carry filler (0x00 or 0xFF
+    while the other side talks, erased or empty memory), text, counters and the same message
+    over and over. Each source is one of those, and may turn into another between bursts, which
+    is when `burst` is true. `empty` is how often it is nothing but filler: often in a shift
+    register, hardly ever on a UART. (Real SPI has 3-13% of its edges on each data line; random bytes
+    in both directions give 16%, and weights trained on only those call real SPI JTAG:
+    ear/REPORT.md, real devices.)"""
+    kind, n, message, filler = "", 0, [], 0
+
+    def pick():
+        nonlocal kind, message, filler
+        kind = "filler" if rng.random() < empty else rng.choice(
+            ["random", "random", "sparse", "text", "counter", "repeat"])
+        message = [rng.randrange(256) for _ in range(rng.randint(1, 12))]
+        filler = rng.choice([0x00, 0x00, 0xFF, 0xFF, rng.randrange(256)])
+
+    def byte(burst: bool = False) -> int:
+        nonlocal n
+        if burst and rng.random() < 0.05:
+            pick()
+        n += 1
+        if kind == "random" or kind == "sparse" and rng.random() < 0.15:
+            return rng.randrange(256)
+        if kind in ("filler", "sparse"):
+            return filler
+        if kind == "text":
+            return rng.choice(b"eeettaaoinshr   0123456789.,:=+-\r\nABCT")
+        return n & 0xFF if kind == "counter" else message[n % len(message)]
+
+    pick()
+    return byte
+
+
+def _lag(rng: random.Random, H: float) -> float:
+    """How long after the clock edge that moves it a data line changes, for one line of one
+    device: from a gate delay to a third of the clock's half period, where software sets it.
+    Without this SPI and JTAG would differ by a constant that no real bus has."""
+    return rng.choice([0, 0, rng.uniform(0, _us(0.05)), rng.uniform(0, 0.35) * H])
+
+
+def _keep(cap: "Capture", lines: Sequence[int]) -> "Capture":
+    """The capture with only some of its lines, as when a wire is not there or not watched."""
+    new = {ln: i for i, ln in enumerate(lines)}
+    return Capture(cap.label, [cap.lines[ln] for ln in lines], [cap.initial[ln] for ln in lines],
+                   [(t, new[ln], v) for t, ln, v in cap.edges if ln in new], cap.duration,
+                   cap.payload, cap.params)
+
+
 # -- UART ---------------------------------------------------------------------------------
 
 def uart(rng: random.Random, duration: int = 400_000, period: Optional[float] = None,
          duplex: Optional[bool] = None) -> Capture:
-    B = period or _loguniform(rng, CLOCK_HZ / 3_000_000, CLOCK_HZ / 2400)
+    B = period or _loguniform(rng, CLOCK_HZ / 3_000_000, CLOCK_HZ / 1200)
     duplex = rng.random() < 0.3 if duplex is None else duplex
     data_bits = rng.choice([8, 8, 8, 7])
     parity = rng.choice([None, None, "even", "odd"])
@@ -125,12 +174,13 @@ def uart(rng: random.Random, duration: int = 400_000, period: Optional[float] = 
     for li in range(len(lines)):
         t = rng.uniform(0, 20) * B
         b.level[li] = 1
+        data = _traffic(rng)
         while True:
-            burst = rng.randint(1, 16)
-            for _ in range(burst):
+            burst = int(_loguniform(rng, 1, 65))
+            for k in range(burst):
                 if t + (12 + stop) * B > duration:
                     break
-                byte = rng.randrange(1 << data_bits)
+                byte = data(k == 0) & (1 << data_bits) - 1
                 bits = [0] + _bits_lsb(byte, data_bits)
                 if parity:
                     p = sum(bits[1:]) & 1
@@ -150,8 +200,16 @@ def uart(rng: random.Random, duration: int = 400_000, period: Optional[float] = 
 # -- SPI ----------------------------------------------------------------------------------
 
 def spi(rng: random.Random, duration: int = 400_000, half: Optional[float] = None,
-        mode: Optional[int] = None) -> Capture:
-    H = half or _loguniform(rng, _us(0.04), _us(5))        # 12.5 MHz to 100 kHz
+        mode: Optional[int] = None, wires: Optional[Sequence[int]] = None) -> Capture:
+    """One master and one slave. In a select both sides may talk, or only the master, or the
+    master sends a command and then the slave answers; the side that does not talk sends one
+    level. `wires` are the lines captured, by default all four, or three on some buses: one
+    without MISO (a display) or one whose select is not watched."""
+    H = half or _loguniform(rng, _us(0.04), _us(20))       # 12.5 MHz to 25 kHz
+    wires = wires or rng.choice([range(4)] * 4 + [(0, 1, 3), (0, 1, 2)])
+    talk = rng.choice(["both", "master", "answer", "answer"])
+    out, back, quiet = _traffic(rng), _traffic(rng), [rng.choice([0x00, 0xFF]) for _ in range(2)]
+    longest, lag = _loguniform(rng, 2, 65), [min(_lag(rng, H), 0.45 * H) for _ in range(2)]
     mode = rng.randrange(4) if mode is None else mode
     cpol, cpha = mode >> 1, mode & 1
     SCK, MOSI, MISO, CS = range(4)
@@ -159,13 +217,16 @@ def spi(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
     mosi_bytes, miso_bytes = [], []
     t = rng.uniform(1, 20) * H
     while True:
-        n = rng.randint(1, 8)
-        if t + (n * 18 + 4) * H > duration:
+        n = int(rng.uniform(1, longest))
+        command = rng.randint(1, 5) if talk == "answer" else n
+        gaps = rng.choice([[0], [0, 0, H, 4 * H], [rng.uniform(2, 40) * H]])
+        if t + (n * (16 + max(gaps) / H + 2) + 4) * H > duration:
             break
         b.set(t, CS, 0)
         lead = t + rng.uniform(1, 3) * H
-        for _ in range(n):
-            mo, mi = rng.randrange(256), rng.randrange(256)
+        for i in range(n):
+            mo = out(i == 0) if i < command else quiet[0]
+            mi = quiet[1] if talk == "master" or talk == "answer" and i < command else back(i == command)
             mosi_bytes.append(mo)
             miso_bytes.append(mi)
             mob, mib = _bits_msb(mo), _bits_msb(mi)
@@ -178,28 +239,31 @@ def spi(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
                     b.set(lead, SCK, 1 - cpol)
                     b.set(trail, SCK, cpol)
                     if k < 7:
-                        b.set(trail + min(1, H / 4), MOSI, mob[k + 1])
-                        b.set(trail + min(1, H / 4), MISO, mib[k + 1])
+                        b.set(trail + lag[0], MOSI, mob[k + 1])
+                        b.set(trail + lag[1], MISO, mib[k + 1])
                 else:
                     b.set(lead, SCK, 1 - cpol)
-                    b.set(lead + min(1, H / 4), MOSI, mob[k])
-                    b.set(lead + min(1, H / 4), MISO, mib[k])
+                    b.set(lead + lag[0], MOSI, mob[k])
+                    b.set(lead + lag[1], MISO, mib[k])
                     b.set(trail, SCK, cpol)
                 lead = trail + H
-            lead += rng.choice([0, 0, H, 4 * H])      # gap between bytes inside one select
+            lead += rng.choice(gaps)                  # gap between bytes inside one select
         t = lead + H
         b.set(t, CS, 1)
         b.set(t, MISO, 1)                            # released: pulled up
         t += rng.expovariate(1 / (30 * H)) + 2 * H
-    return b.capture("SPI", duration, {"mosi": mosi_bytes, "miso": miso_bytes},
-                     dict(half=H, mode=mode))
+    cap = b.capture("SPI", duration, {"mosi": mosi_bytes, "miso": miso_bytes},
+                    dict(half=H, mode=mode, talk=talk))
+    return _keep(cap, wires)
 
 
 # -- I2C ----------------------------------------------------------------------------------
 
 def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = None,
         stretch: Optional[bool] = None) -> Capture:
-    H = half or _us(rng.choice([5.0, 1.25, 0.5])) * rng.uniform(0.9, 1.1)    # 100 kHz to 1 MHz
+    H = half or (_us(rng.choice([5.0, 1.25, 0.5])) * rng.uniform(0.9, 1.1)      # 100 kHz to 1 MHz
+                 if rng.random() < 0.7 else _loguniform(rng, _us(0.5), _us(50)))    # software masters
+    data, absent = _traffic(rng), rng.choice([0, 0, 0, 0.5, 1])     # how often nobody answers
     duty = rng.uniform(0.4, 0.6)                     # fraction of the period SCL is high
     lo, hi = 2 * H * (1 - duty), 2 * H * duty
     stretch = rng.random() < 0.3 if stretch is None else stretch
@@ -207,9 +271,9 @@ def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
     b = _Builder(["SCL", "SDA"], [1, 1])
     transactions = []
     t = rng.uniform(1, 10) * H
-    hold = min(lo / 3, _us(0.3))
+    hold = rng.choice([min(lo / 3, _us(0.3)), 0, rng.uniform(0, 0.5) * lo])
     while True:
-        n = rng.randint(1, 6)
+        n = 1 if (nobody := rng.random() < absent) else int(_loguniform(rng, 1, 33))
         if t + (n + 1) * 9 * (lo + hi) + 10 * H > duration:
             break
         b.set(t, SDA, 0)                             # START
@@ -217,9 +281,9 @@ def i2c(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
         b.set(t, SCL, 0)
         tx = []
         for i in range(n):
-            byte = rng.randrange(256)
+            byte = data(i == 0)
             tx.append(byte)
-            ack = 0 if rng.random() < 0.95 else 1
+            ack = 0 if rng.random() < 0.95 and not nobody else 1
             for k, v in enumerate(_bits_msb(byte) + [ack]):
                 b.set(t + hold, SDA, v)
                 t += lo
@@ -258,7 +322,7 @@ def usb_ls(rng: random.Random, duration: int = 400_000) -> Capture:
     Bt = CLOCK_HZ / 1_500_000 * rng.uniform(0.985, 1.015)       # 1.5% clock tolerance
     DP, DM = 0, 1
     b = _Builder(["D+", "D-"], [0, 1])
-    packets = []
+    packets, bus = [], _traffic(rng)
     t = rng.uniform(5, 40) * Bt
     next_keepalive = _us(1000)
     state = 1                                         # 1 = J, 0 = K
@@ -277,7 +341,7 @@ def usb_ls(rng: random.Random, duration: int = 400_000) -> Capture:
             next_keepalive += _us(1000)
             continue
         nbytes = rng.randint(0, 8)
-        data = [rng.randrange(256) for _ in range(nbytes)]
+        data = [bus(i == 0) for i in range(nbytes)]
         pid = rng.choice([0x1, 0x9, 0x5, 0x3, 0xB, 0x2, 0xA])
         raw = [0, 0, 0, 0, 0, 0, 0, 1]                 # SYNC
         raw += _bits_lsb(pid, 4) + _bits_lsb(pid ^ 0xF, 4)
@@ -331,12 +395,13 @@ def can(rng: random.Random, duration: int = 400_000, period: Optional[float] = N
     """CAN 2.0A frames on the receive line of a transceiver (dominant = 0)."""
     B = period or _us(rng.choice([8.0, 4.0, 2.0, 1.0])) * rng.uniform(0.995, 1.005)
     b = _Builder(["CAN"], [1])
-    frames = []
+    frames, bus = [], _traffic(rng)
+    known = [rng.randrange(1 << 11) for _ in range(rng.randint(1, 20))]     # who is on the bus
     t = rng.uniform(5, 30) * B
     while True:
-        ident = rng.randrange(1 << 11)
+        ident = rng.choice(known)
         dlc = rng.randint(0, 8)
-        data = [rng.randrange(256) for _ in range(dlc)]
+        data = [bus(i == 0) for i in range(dlc)]
         bits = [0] + _bits_msb(ident, 11) + [0, 0, 0] + _bits_msb(dlc, 4)
         for byte in data:
             bits += _bits_msb(byte)
@@ -355,22 +420,39 @@ def can(rng: random.Random, duration: int = 400_000, period: Optional[float] = N
 
 # -- JTAG / SWD ---------------------------------------------------------------------------
 
+def _bitstream(rng: random.Random):
+    """Bits of a _traffic source, for shift registers."""
+    data, left = _traffic(rng, empty=0.25), []
+
+    def bit() -> int:
+        nonlocal left
+        if not left:
+            left = _bits_lsb(data(True))
+        return left.pop(0)
+    return bit
+
+
 def jtag(rng: random.Random, duration: int = 400_000, half: Optional[float] = None) -> Capture:
-    H = half or _loguniform(rng, _us(0.06), _us(5))        # 8.3 MHz to 100 kHz
+    H = half or _loguniform(rng, _us(0.06), _us(20))       # 8.3 MHz to 25 kHz
     TCK, TMS, TDI, TDO = range(4)
     b = _Builder(["TCK", "TMS", "TDI", "TDO"], [0, 1, 1, 1])
-    tdi_bits = []
+    tdi_bits, tdi, tdo = [], _bitstream(rng), _bitstream(rng)
+    longest, idling = _loguniform(rng, 16, 512), rng.choice([0, 0, 8, 100])
+    host, target = [min(_lag(rng, H), 0.9 * H) for _ in range(2)]
     t = rng.uniform(1, 10) * H
     while True:
-        n = rng.randint(8, 64)
-        if t + (2 * n + 10) * H > duration:
+        n = int(rng.uniform(4, longest))
+        idle = [0] * rng.randint(0, idling)            # clocks in Run-Test/Idle
+        if t + (2 * n + 2 * len(idle) + 14) * H > duration:
             break
-        tms = [1, 0, 0] + [0] * (n - 1) + [1, 1, 0]    # to shift state, shift n bits, exit
+        # to shift state, shift n bits, exit; sometimes the instruction register
+        tms = [1] * rng.randint(1, 2) + [0, 0] + [0] * (n - 1) + [1, 1, 0] + idle
         for k, m in enumerate(tms):
-            d = rng.randrange(2)
-            b.set(t, TMS, m)
-            b.set(t, TDI, d)
-            b.set(t, TDO, rng.randrange(2))
+            shifting = len(tms) - len(idle) - n - 2 <= k < len(tms) - len(idle) - 2
+            d = tdi() if shifting else b.level[TDI]
+            b.set(t + host, TMS, m)
+            b.set(t + host, TDI, d)
+            b.set(t + target, TDO, tdo() if shifting else 1)
             b.set(t + H, TCK, 1)                       # target samples TMS/TDI on the rise
             tdi_bits.append(d)
             b.set(t + 2 * H, TCK, 0)
@@ -380,7 +462,9 @@ def jtag(rng: random.Random, duration: int = 400_000, half: Optional[float] = No
 
 
 def swd(rng: random.Random, duration: int = 400_000, half: Optional[float] = None) -> Capture:
-    H = half or _loguniform(rng, _us(0.06), _us(5))        # 8.3 MHz to 100 kHz
+    H = half or _loguniform(rng, _us(0.06), _us(20))       # 8.3 MHz to 25 kHz
+    data, pause = _bitstream(rng), rng.choice([0, 0, 2, 8])     # idle clocks after a transfer
+    lag = min(_lag(rng, H), 0.9 * H)
     CLK, DIO = 0, 1
     b = _Builder(["SWCLK", "SWDIO"], [0, 1])
     host_bits = []
@@ -389,7 +473,7 @@ def swd(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
     def clock(bits):
         nonlocal t
         for v in bits:
-            b.set(t, DIO, v)
+            b.set(t + lag, DIO, v)
             b.set(t + H, CLK, 1)
             b.set(t + 2 * H, CLK, 0)
             t += 2 * H
@@ -408,8 +492,8 @@ def swd(rng: random.Random, duration: int = 400_000, half: Optional[float] = Non
         clock([rng.randrange(2)])                     # turnaround
         clock([1, 0, 0])                              # ACK OK from the target
         clock([rng.randrange(2)])                     # turnaround
-        word = [rng.randrange(2) for _ in range(32)]
-        clock(word + [sum(word) & 1])
+        word = [data() for _ in range(32)]
+        clock(word + [sum(word) & 1] + [0] * pause)
         host_bits += word
         t += rng.expovariate(1 / (20 * H)) + 2 * H
     return b.capture("JTAG/SWD", duration, {"host_bits": host_bits}, dict(half=H, kind="SWD"))
@@ -450,7 +534,7 @@ def manchester(rng: random.Random, duration: int = 400_000, period: Optional[flo
     pair = rng.random() < 0.3 if pair is None else pair
     lines = ["TX+", "TX-"] if pair else ["TX"]
     b = _Builder(lines, [1, 0][: len(lines)])
-    bursts = []
+    bursts, data = [], _bitstream(rng)
     t = rng.uniform(2, 20) * B
 
     def drive(tt, v):
@@ -460,7 +544,7 @@ def manchester(rng: random.Random, duration: int = 400_000, period: Optional[flo
 
     while True:
         n = rng.randint(2, 20)
-        bits = [1, 0] * 16 + [rng.randrange(2) for _ in range(8 * n)]
+        bits = [1, 0] * 16 + [data() for _ in range(8 * n)]
         if t + (len(bits) + 4) * B > duration:
             break
         for i, v in enumerate(bits):

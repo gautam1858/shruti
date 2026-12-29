@@ -53,7 +53,7 @@ def test_uart_decodes(seed):
 
 @pytest.mark.parametrize("mode", range(4))
 def test_spi_decodes(mode):
-    cap = ps.spi(random.Random(mode), duration=100_000, half=10, mode=mode)
+    cap = ps.spi(random.Random(mode), duration=100_000, half=10, mode=mode, wires=range(4))
     lvl, per = levels(cap)
     cpol, cpha = mode >> 1, mode & 1
     sample_level = 1 - cpol if cpha == 0 else cpol          # the sampling edge's new level
@@ -235,7 +235,7 @@ def test_another_clock_sees_the_same_bus(label):
     seen = []
     for hz in (50_000_000, 100_000_000):
         with ps.at_clock(hz):
-            cap = ps.generate(label, random.Random(f"{label}/clock"), duration=int(0.02 * hz))
+            cap = ps.generate(label, random.Random(f"{label}/clock"), duration=int(0.1 * hz))
             t = [0] + [e[0] for e in cap.edges]
             seen.append([((b - a) / hz * 1e6, *e[1:]) for a, b, e in zip(t, t[1:], cap.edges)])
     n = min(map(len, seen)) * 9 // 10
