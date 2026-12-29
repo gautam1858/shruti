@@ -125,6 +125,49 @@ async def the_chip_listens_and_then_answers(dut):
     chip.probe = None
 
 
+def recorded(name):
+    """(initial levels, edges as (cycle, signal, level)) of a recording of a real device, cut
+    from the sigrok project's examples by ear/real.py. Its device is held out: no weight and no
+    margin was made with it."""
+    clip = json.loads((ROOT / "test/recorded.json").read_text())[name]
+    level, t, edges = list(clip["initial"]), 0, []
+    for dt, k in clip["edges"]:
+        t += dt
+        level[k] ^= 1
+        edges.append((t, k, level[k]))
+    return clip["initial"], edges
+
+
+@cocotb.test(skip=GATES)
+async def the_chip_recognises_real_devices(dut):
+    """The same host, with recordings of real devices played to the pins. An AD5258
+    potentiometer's I2C traffic is recognised, and the proved target is started. A TEMPer
+    thermometer's USB traffic is recognised as low-speed USB too, and since there is no
+    firmware for that, the chip stays silent."""
+    chip = await new_chip(dut)
+    for device, bus in (("ad5258", "I2C"), ("temper", "USB-LS")):
+        await chip.reset()
+        line, heard = Silence(chip), []
+        initial, edges = recorded(device)
+        chip.stim[chip.k + 1] = [(PINS[p], v) for p, v in enumerate(initial)]
+        first = chip.k + 15_000 + edges[0][0]
+        chip.schedule(chip.k + 15_000, [(c, PINS[p], v) for c, p, v in edges])
+
+        class Noting(Shruti):
+            def listen(self, *args, **kw):
+                heard.append(Shruti.listen(self, *args, **kw))
+                return heard[-1]
+
+        def host():
+            return answer(Noting(resume(line.xfer)), weights("default", PINS), FIRMWARE, windows=14)
+
+        name = await bridge(host)()
+        dut._log.info("%s: %s, %.2f ms after its first edge", device, heard[0], (chip.k - first) / 60e3)
+        assert heard == [bus] and not line.broken
+        assert (name, line.started is not None) == (("I2C", True) if bus == "I2C" else (None, False))
+        chip.probe = None
+
+
 @cocotb.test(skip=GATES)
 async def the_chip_stays_silent_on_a_bus_it_has_no_firmware_for(dut):
     """The same host on an SPI bus and on two lines of noise: whatever the Ear says, no engine

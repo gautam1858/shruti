@@ -28,5 +28,5 @@ The proof runs on the computer. The board gets only words that were proved, and 
 ## What is tested, and what is not
 
 - `host/tests`: the driver against a model of the port, under CPython and MicroPython 1.22; 24 bugs planted one at a time, all caught (`docs/verification-log.md`).
-- `test/test_host.py`: the driver on the RTL. It moves bytes over a UART link. It answers an I2C master that polls a device which is not there: silent until the Ear is sure, then the proved target is loaded and every later poll is answered. On an SPI bus and on noise no pin is ever driven.
+- `test/test_host.py`: the driver on the RTL. It moves bytes over a UART link. It answers an I2C master that polls a device which is not there: silent until the Ear is sure, then the proved target is loaded and every later poll is answered. On an SPI bus and on noise no pin is ever driven. With a recording of a real I2C device played to the pins it recognises I2C and starts the target; with one of a real USB device it recognises low-speed USB, has no firmware for it, and stays silent.
 - No board has run any of this. The pin numbers in `boards.py` come from the boards' documentation, and the demo board's SDK is not imported in any test.
