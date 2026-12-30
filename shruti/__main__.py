@@ -1,10 +1,12 @@
-"""python -m shruti prove <program.s> [--contract file] [--min-P]
+"""python -m shruti run <program.s> --P <cycles> [--tx "0x41 0x42"] [--with other.s] [--wire B1:B2] [--vcd file]
+python -m shruti prove <program.s> [--contract file] [--min-P]
 python -m shruti solve <program.s> --mhz <core clock> [--contract file]
 python -m shruti load <program.s> [--P <cycles> | --mhz <core clock>] [--em 0|1] [-D NAME=value] [--out file.json]
 python -m shruti teach <recording.sr|.vcd|.csv> ... --as <name> [--replace <class>] [--out stem]
 python -m shruti judge
 python -m shruti train [--captures N] [--seed S] [--simulated] [--out ear/weights/default] [--report file]
 
+run: runs a program on the simulator and draws its pins; needs no contract and proves nothing.
 prove: proves an Event Machine program against its contract (by default the .contract.yaml
 beside it). Exit status 0 on a proof, 1 on a counterexample, 2 on a usage or input error.
 solve: finds the P that meets the real device's limits, listed in the contract, at a core clock;
@@ -28,6 +30,15 @@ from pathlib import Path
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="shruti")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run a program on the simulator and draw its pins")
+    r.add_argument("program")
+    r.add_argument("--P", type=int, required=True, help="the program's P, in cycles")
+    r.add_argument("--tx", default="", help='bytes from the host, such as "0x41 0x42"')
+    r.add_argument("--with", dest="other", metavar="PROGRAM", help="a program for the other engine, with the same P")
+    r.add_argument("--wire", action="append", metavar="FROM:TO", help="join two pins, such as B1:B2")
+    r.add_argument("--low", action="append", metavar="PIN", help="a pin that nobody drives is low, not high")
+    r.add_argument("-D", dest="define", action="append", metavar="NAME=value", help="an .equ of the programs")
+    r.add_argument("--vcd", help="also write the waveform to this file")
     p = sub.add_parser("prove", help="prove a program against its contract")
     p.add_argument("program")
     p.add_argument("--contract", help="contract file (default: <program>.contract.yaml)")
@@ -85,6 +96,9 @@ def main(argv=None) -> int:
             return 2
         print(out.report())
         return 0 if out.P is not None else 1
+    if a.cmd == "run":
+        from .run import main as run
+        return run(a)
     if a.cmd == "load":
         from .load import main as load
         return load(a)
