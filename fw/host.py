@@ -441,3 +441,81 @@ USB_MOUSE = {
     + bytes.fromhex("092110010001223200") + bytes.fromhex("0705810303000a"),
     0x2200: USB_MOUSE_REPORT,
 }
+
+
+# -- JTAG, for fw/jtag.s -----------------------------------------------------------------------
+# A clock is (TMS, TDI). The functions below start and end in Run-Test/Idle.
+
+JTAG_RESET = [(1, 1)] * 5 + [(0, 1)] * 3         # Test-Logic-Reset from any state, then idle
+
+
+def jtag_scan(bits: Sequence[int], ir: bool = False) -> Tuple[List[Tuple[int, int]], int]:
+    """(clocks, number of the first one with a bit on TDO) that shift `bits` into the data or
+    instruction register, first bit first, filled up with idle clocks to whole words."""
+    head = [(1, 1)] * (2 if ir else 1) + [(0, 1), (0, 1)]
+    clocks = head + [(int(i == len(bits) - 1), b) for i, b in enumerate(bits)] + [(1, 1), (0, 1)]
+    return clocks + [(0, 1)] * (-len(clocks) % 8), len(head)
+
+
+def jtag_bytes(clocks: Sequence[Tuple[int, int]]) -> List[int]:
+    """TX FIFO bytes, two for every 8 clocks."""
+    if len(clocks) % 8:
+        raise ValueError("fw/jtag.s sends 8 clocks at a time")
+    bits = [b for clock in clocks for b in clock]
+    return [sum(b << i for i, b in enumerate(bits[k:k + 8])) for k in range(0, len(bits), 8)]
+
+
+def jtag_tdo(rx: Sequence[int], first: int, n: int) -> int:
+    """The number that the `n` bits of TDO from clock `first` on form, first bit lowest."""
+    return sum((rx[k // 8] >> k % 8 & 1) << i for i, k in enumerate(range(first, first + n)))
+
+
+# -- SWD, for fw/swd.s -------------------------------------------------------------------------
+# A clock is a level to drive, or None to let go of SWDIO.
+
+SWD_OK, SWD_WAIT, SWD_FAULT = 1, 2, 4
+
+
+def swd_bytes(clocks: Sequence[Optional[int]]) -> List[int]:
+    """TX FIFO bytes, one for every 4 clocks."""
+    if len(clocks) % 4:
+        raise ValueError("fw/swd.s sends 4 clocks at a time")
+    pairs = [0b10 if b is None else 1 | b << 1 for b in clocks]
+    return [sum(p << 2 * i for i, p in enumerate(pairs[k:k + 4])) for k in range(0, len(pairs), 4)]
+
+
+def swd_levels(rx: Sequence[int]) -> List[int]:
+    """The level of SWDIO at each clock, from the bytes that came back."""
+    return [x >> i & 1 for x in rx for i in (1, 3, 5, 7)]
+
+
+def swd_connect() -> List[int]:
+    """TX bytes of a line reset, the change from JTAG to SWD, and another line reset."""
+    return swd_bytes([1] * 56 + [0xE79E >> i & 1 for i in range(16)] + [1] * 56 + [0] * 8)
+
+
+def swd_request(address: int, read: bool, ap: bool = False) -> List[int]:
+    """The first 3 bytes of a transfer, up to and with the ACK (swd_ack)."""
+    bits = [int(ap), int(read), address >> 2 & 1, address >> 3 & 1]
+    return swd_bytes([1] + bits + [sum(bits) & 1, 0, 1] + [None] * 4)
+
+
+def swd_ack(rx: Sequence[int]) -> int:
+    """SWD_OK, SWD_WAIT or SWD_FAULT from the 3 bytes that came back; 7 if nobody answered."""
+    return sum(b << i for i, b in enumerate(swd_levels(rx)[9:12]))
+
+
+def swd_data(ack: int, read: bool, value: int = 0) -> List[int]:
+    """The rest of the transfer, 9 bytes, or 1 byte if the ACK was not SWD_OK."""
+    if ack != SWD_OK:
+        return swd_bytes([None, 0, 0, 0])
+    if read:
+        return swd_bytes([None] * 34 + [0, 0])
+    bits = [value >> i & 1 for i in range(32)]
+    return swd_bytes([None] + bits + [sum(bits) & 1, 0, 0])
+
+
+def swd_value(rx: Sequence[int]) -> Optional[int]:
+    """The word read, from the last 9 bytes that came back; None if its parity is wrong."""
+    bits = swd_levels(rx)[:33]
+    return None if sum(bits) & 1 else sum(b << i for i, b in enumerate(bits[:32]))

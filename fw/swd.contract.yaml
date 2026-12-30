@@ -1,0 +1,39 @@
+# Contract for swd.s: a byte holds (drive, level) for 4 clocks. A frame is measured from the first
+# rise of SWCLK. From 8 cycles after each fall to the next fall SWDIO is driven to the level, or
+# let go of if `drive` is 0 (the host then gives 1 for the level, so that it is not pulled low),
+# and DIR shows which. SWDIO is sampled at the rise, and (drive, level seen) is returned.
+program: swd.s
+assume:
+  P: {min: 12, max: 65535}
+  initial: {B1: 0, B2: 1, B3: 0}
+  follows: [B1]
+  tx_fifo:
+    - {data: d0, at: a0}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 3}
+  lines:
+    B3:
+      idle: 0
+      waveform:
+        - {from: "2*k*P", to: "(2*k+1)*P", level: 1, k: "0..3"}
+        - {from: "(2*k+1)*P", to: "(2*k+2)*P", level: 0, k: "0..3"}
+    B1: {waveform: [{from: "(2*k-1)*P", to: "(2*k+1)*P", level: "d[2*k]", k: "0..3"}]}
+    B2: {waveform: [{from: "(2*k-1)*P + 8", to: "(2*k+1)*P", level: "d[2*k+1]", k: "0..3"}]}
+  released:
+    B2: [{from: "(2*k-1)*P + 8", to: "(2*k+1)*P", when: "~d[2*k]", k: "0..3"}]
+  frames:
+    for_each: tx_fifo
+    start: {within: "P + 8"}
+    length: "8*P"
+  samples: {pin: B2, k: "0..3", at: "2*k*P - 2", bit: "2*k+1"}   # 2 cycles of input latency
+  returns: [{bit: "2*k", level: "d[2*k]", k: "0..3"}]
+bounds: {frames: 1}
+# Any number of bytes: at the loop head T is the last fall of SWCLK, which may still be armed.
+# SWDIO may be driven or not, as DIR says: two states, and the step is proved from both.
+induction:
+  loop: top
+  slots: [["T", 0]]
+  now: ["T-P", "T"]
+  rest: {B1: any, B2: any}
+  states: 2
