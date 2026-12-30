@@ -14,7 +14,6 @@ from typing import List
 from asm import AsmError, assemble
 from iss import Device, Sim
 from iss.isa import load_isa
-from prove.draw import _row
 
 PINS = load_isa().pin_names
 WIDTH, STILL, MOST = 96, 48, 4000                # columns; in units of P; chunks before giving up
@@ -33,6 +32,7 @@ class Wires(Device):
 
 def draw(res, P: int, end: int) -> str:
     """Every line that moved, half a P per column, as in prove/draw.py: ~ high, _ low."""
+    from prove.draw import _row       # here, so that the wires above need no solver installed
     scale = max(1, P // 2)
     names = {v: k for k, v in PINS.items()}
     pins = sorted({p for _, p, _ in res.trace})
