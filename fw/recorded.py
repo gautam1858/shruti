@@ -1,5 +1,5 @@
-"""python -m fw.recorded sigrok-dumps: the CAN and low-speed USB receivers on recordings of real
-devices, next to what sigrok's own decoders make of them.
+"""python -m fw.recorded sigrok-dumps: the CAN, low-speed USB and Manchester receivers on recordings
+of real devices, next to what sigrok's own decoders make of them.
 
     git clone --depth 1 https://github.com/sigrokproject/sigrok-dumps
 
@@ -7,7 +7,8 @@ The recordings are the sigrok project's example captures, taken from real hardwa
 analysers and put in the public domain by their authors. The edges of each go into the program
 on the ISS at 60 MHz, and the bytes that come back go through the host's half in fw/host.py.
 Then every frame or packet is compared, in order, with sigrok-cli's output. A recording may
-start or end in the middle of a packet; those pieces, two at most, are refused by both.
+start or end in the middle of a packet; those pieces, two at most, are refused by both. The
+numbers of the RFID cards are also in the names of their files.
 
 A recording needs at least MIN_SAMPLES samples per bit; the ones taken slower are listed and left
 out, because what they show is not what was on the wire.
@@ -31,7 +32,8 @@ from typing import List
 import fw
 from ear.captures import read
 from ear.real import sample_rate
-from fw.host import CanReceiver, can_build, usb_packet
+from fw.host import (CanReceiver, can_build, dali_frame, em4100_tags, manchester_build, rc5_command,
+                     usb_packet)
 from iss import Device, Sim
 
 HZ = 60_000_000
@@ -46,7 +48,18 @@ RECORDINGS = [
     ("USB", f"{LS[1]}/*.sr", ("David Prowse", "Demi Moore"), 1_500_000),
     ("USB", "usb/setup/usb_reset_and_setup_lowspeed.sr", ("DP", "DM"), 1_500_000),
     ("USB", "i2c/rding_temper/*usb*.sr", ("DP", "DM"), 1_500_000),
+    ("RC-5", "ir/rc-5/hama_8in1/*hold.sr", ("IR Toy IRRX",), 562.5),
+    ("RC-5", "ir/rc-5/hama_8in1/*bogus_packet.sr", ("IRToy IRRX",), 562.5),
+    ("EM4100", "rfid/em4100/rdm630/*.sr", ("RFID",), 125_000 / 64),
+    ("DALI", "dali/rako_rsrdali/*.sr", ("D0",), 1200),
 ]
+# signals whose first edge is a fall in the middle of a bit
+FALL = "RC-5",
+# Where the two do not agree, and why: what the program reads that sigrok does not.
+MORE = {
+    "em4100_19004f246f_card.sr": ((0x19004F246F,), "sigrok misses the first repetition"),
+    "vcr_philips_0082_button1_hold_one_bogus_packet.sr": (((7, 33, False),), "a frame with pulses of "
+        "noise in it: sigrok refuses it, the program reads a wrong key. RC-5 has no checksum")}
 
 
 @dataclass
@@ -74,11 +87,13 @@ class Collect(Device):
             self.seen = len(got)
 
 
-def run(program: List[int], pins, rec):
+def run(program: List[int], pins, rec, P: int = 0):
+    """The bytes of each frame, and those of one that the recording does not see end."""
     host = Collect()
-    res = Sim([program], host_tx=[[]], initial=dict(zip(pins, rec.initial)), devices=[host],
-              stimulus=[(c + 1, pins[k], v) for c, k, v in rec.edges]).run(rec.duration + 5000)
-    return host.groups, res.ems[0].LATE
+    sim = Sim([program], P=[P], host_tx=[[]], initial=dict(zip(pins, rec.initial)), devices=[host],
+              stimulus=[(c + 1, pins[k], v) for c, k, v in rec.edges])
+    res = sim.run(rec.duration + 5000 + 8 * P)
+    return host.groups, res.ems[0].LATE or res.ems[0].OVF
 
 
 def sigrok(path: Path, decoders: str, show: str) -> List[str]:
@@ -123,6 +138,25 @@ def usb_from_sigrok(lines: List[str]) -> list:
     return out
 
 
+def manchester(bus: str, path: Path, signal: str, rate: float, rec):
+    """What the chip and sigrok read: (address, command, toggle), a card's number or bytes."""
+    P = round(HZ / rate / 2)
+    groups, late = run(fw.load("manchester_rx", **manchester_build(P, bus in FALL)), (2,), rec, P)
+    if bus == "RC-5":
+        lines = sigrok(path, f"ir_rc5:ir={signal}", "ir_rc5=togglebit-0:togglebit-1:address:command")
+        n = [int(x.split(": ")[1].split()[0]) for x in lines]
+        return [rc5_command(g, False) for g in groups], list(zip(n[1::3], n[2::3], n[0::3])), late
+    if bus == "EM4100":
+        lines = sigrok(path, f"em4100:data={signal}", "em4100=tag")
+        return em4100_tags([b for g in groups for b in g]), [int(x.split()[1], 16) for x in lines], late
+    lines = sigrok(path, f"dali:dali={signal}", "dali=raw:reply")
+    values = [int(x.split()[-1], 16) for x in lines if x.startswith("Raw")]
+    replies = [int(x.split()[-1]) for x in [x for x in lines if x.startswith("Reply")][1::2]]
+    frames = [dali_frame(g) for g in groups]
+    return ([b for f in frames for b in f if len(f) == 2] + [f[0] for f in frames if len(f) == 1],
+            values + replies, late)
+
+
 def one(job) -> Row:
     bus, path, signals, rate = job
     samples = sample_rate(path) / rate
@@ -140,15 +174,16 @@ def one(job) -> Row:
             row.chip.append(host.end())
         lines = sigrok(path, f"can:can_rx={signals[0]}:nominal_bitrate={rate}", "can")
         row.sigrok = can_from_sigrok(lines)
+    elif bus != "USB":
+        row.chip, row.sigrok, row.late = manchester(bus, path, signals[0], rate, rec)
     else:
         groups, row.late = run(fw.load("usb_ls_rx"), (0, 1), rec)
         row.chip = [usb_packet(g) for g in groups if g]
         lines = sigrok(path, f"usb_signalling:dp={signals[0]}:dm={signals[1]}:signalling=low-speed,"
                              "usb_packet:signalling=low-speed", "usb_packet=packet")
-        row.sigrok = usb_from_sigrok(lines)
+        row.sigrok = [x for x in usb_from_sigrok(lines) if x[0] != "?"]
     row.refused = sum(x is None for x in row.chip)
     row.chip = [x for x in row.chip if x is not None]
-    row.sigrok = [x for x in row.sigrok if x[0] != "?"]
     if not whole:
         row.sigrok = row.sigrok[:len(row.chip)]
     return row
@@ -169,20 +204,26 @@ def main() -> int:
         p.error(f"no recordings in {a.folder}")
     with Pool(4) as pool:
         rows = pool.map(one, todo, 1)
-    print("| Bus | Recording | Samples per bit | Read by the chip | Cut off | Same as sigrok |")
+    print("| Bus | Recording | Samples per bit | Read by the program | Cut off | Same as sigrok |")
     print("| --- | --- | --- | --- | --- | --- |")
-    bad = 0
+    bad, notes = 0, []
     for r in rows:
         if r.samples < MIN_SAMPLES:
             print(f"| {r.bus} | {r.name} | {r.samples:.1f} | too few samples | | |")
             continue
-        same = r.chip == r.sigrok and r.refused <= 2 and not r.late
+        more, why = MORE.get(r.name.split("/")[1], ((), ""))
+        rest = list(r.chip)
+        for x in more:
+            rest.remove(x)
+        same = rest == r.sigrok and r.refused <= 2 and not r.late
         bad += not same
-        print(f"| {r.bus} | {r.name} | {r.samples:.1f} | {len(r.chip)} | {r.refused} | "
-              f"{'yes' if same else f'no ({len(r.sigrok)})'} |")
+        verdict = f"no ({len(r.sigrok)})" if not same else "yes" if not more else f"all but {len(more)} *"
+        notes += [f"* {r.name}: {why}."] if more else []
+        print(f"| {r.bus} | {r.name} | {r.samples:.1f} | {len(r.chip)} | {r.refused} | {verdict} |")
+    print("\n".join(["", *notes, ""]))
     used = [r for r in rows if r.samples >= MIN_SAMPLES]
-    for bus in ("CAN", "USB"):
-        print(f"{bus}: {sum(len(r.chip) for r in used if r.bus == bus)} frames or packets in "
+    for bus in dict.fromkeys(r.bus for r in used):
+        print(f"{bus}: {sum(len(r.chip) for r in used if r.bus == bus)} frames, cards or bytes in "
               f"{sum(r.bus == bus for r in used)} recordings")
     return 1 if bad else 0
 

@@ -112,3 +112,27 @@ def test_judge_shows_a_broken_program_being_refused(capsys):
     from shruti.judge import _refusal
     assert _refusal()
     assert "^ cycle" in capsys.readouterr().out
+
+
+# -- RC-5, the example of docs/new-protocol.md ------------------------------------------------
+
+
+@pytest.mark.parametrize("old,new", [
+    ("SHIFT out, msb, 14", "SHIFT out, lsb, 14"),
+    ("SHIFT out, msb, 14", "SHIFT out, msb, 13"),
+    ("ADDT  3, now", "ADDT  0, now"),
+    ("OUT   tx, 0 @T+0         ; rest", "OUT   tx, 1 @T+0         ; rest"),
+    ("OUT   tx, ~OSR @T+0 ", "OUT   tx, 0 @T+0    "),
+    ("OUT   tx, OSR @T+0  ", "OUT   tx, OSR @T+1  "),
+])
+def test_rc5_bug_is_refused_and_confirmed_on_the_iss(old, new):
+    c = load_contract(FW / "rc5_tx.contract.yaml")
+    src = c.program.read_text()
+    assert src.count(old) == 1, old
+    out = prove(c, assemble(src.replace(old, new), "rc5_tx"))
+    assert not out.proved and out.iss_confirms, out.report()
+
+
+def test_rc5_proved_for_any_number_of_frames():
+    out = prove_unbounded(load_contract(FW / "rc5_tx.contract.yaml"))
+    assert out.proved, out.report()

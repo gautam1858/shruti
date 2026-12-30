@@ -1,0 +1,32 @@
+# Contract for rc5_tx.s: 14 bits per word, MSB first, in Manchester code. The first bit is always
+# 1, so a frame is seen to start with the rise in the middle of it, and is measured from there.
+program: rc5_tx.s
+assume:
+  P: {min: 4, max: 65535}
+  fixed: {13: 1}
+  tx_fifo:
+    - {data: d0, at: a0}
+    - {data: d1, at: a1}
+guarantee:
+  never: [LATE, UNF, HALT]
+  idle: {from: 1}
+  lines:
+    B1:
+      idle: 0
+      waveform:
+        - {from: 0, to: "P", level: 1}
+        - {from: "(2*k-1)*P", to: "2*k*P", level: "~d[13-k]", k: "1..13"}
+        - {from: "2*k*P", to: "(2*k+1)*P", level: "d[13-k]", k: "1..13"}
+  frames:
+    for_each: tx_fifo
+    bits: 14
+    start: {within: "2*P + 6"}
+    length: "27*P"
+device:                            # half a bit is 32 periods of 36 kHz, held to 1% here, in us
+  - {what: half a bit, is: "P", min: 880, max: 898}
+bounds: {frames: 2}
+# Any number of words: at the loop head T is half a bit after the end of the last frame.
+induction:
+  loop: top
+  slots: [["T-2*P", any], ["T-P", 0]]
+  now: ["T-3*P", "T-P"]

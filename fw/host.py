@@ -519,3 +519,58 @@ def swd_value(rx: Sequence[int]) -> Optional[int]:
     """The word read, from the last 9 bytes that came back; None if its parity is wrong."""
     bits = swd_levels(rx)[:33]
     return None if sum(bits) & 1 else sum(b << i for i, b in enumerate(bits[:32]))
+
+
+# -- Manchester: RC-5 remotes, EM4100 cards, DALI ----------------------------------------------
+
+
+def rc5_frame(address: int, command: int, toggle: bool = False) -> List[int]:
+    """The two bytes of one frame for rc5_tx.s. `toggle` changes with every new key press.
+    Commands 64 to 127 use the field bit, as later remotes do."""
+    assert 0 <= address < 32 and 0 <= command < 128
+    word = 1 << 13 | (command < 64) << 12 | toggle << 11 | address << 6 | command & 63
+    return [word & 0xFF, word >> 8]
+
+
+def manchester_build(half: int, fall: bool = False) -> dict:
+    """The build of manchester_rx.s for half a bit of `half` cycles; P is `half` too."""
+    return dict(QUIET=_power(half).bit_length() - 1, FALL=int(fall))
+
+
+def manchester_bits(rx: Sequence[int], n: int, invert: bool = True) -> List[int]:
+    """The first `n` bits after the first one, from the bytes up to SYNC flag 1. `invert` is for
+    lines where a 1 is a rise in the middle of the bit, whose first half is then low."""
+    bits = [b ^ invert for byte in rx for b in _bits(byte, 8)]
+    if len(bits) < n:
+        raise ValueError(f"{len(bits)} bits, not {n}")
+    return bits[:n]
+
+
+def rc5_command(rx: Sequence[int], invert: bool = True) -> Tuple[int, int, bool]:
+    """(address, command, toggle). An infrared receiver's output is low while it sees light, so
+    use FALL = 1 and `invert` = False with one."""
+    b = manchester_bits(rx, 13, invert)
+    word = int("".join(map(str, b)), 2)
+    return word >> 6 & 31, word & 63 | (not word >> 12) << 6, bool(word >> 11 & 1)
+
+
+def em4100_tags(rx: Sequence[int], invert: bool = False) -> List[int]:
+    """The 40-bit numbers in a card's endless stream, one for each repetition whose parities
+    are all right: nine 1s, ten rows of four bits and parity, a row of column parities, a 0."""
+    bits = [b ^ invert for byte in rx for b in _bits(byte, 8)]
+    tags, i = [], 0
+    while i + 64 <= len(bits):
+        rows = [bits[j:j + 5] for j in range(i + 9, i + 64, 5)]
+        if all(bits[i:i + 9]) and not rows[10][4] and all(sum(r) % 2 == 0 for r in rows[:10]) \
+                and all(sum(r[c] for r in rows) % 2 == 0 for c in range(4)):
+            tags.append(int("".join(str(b) for r in rows[:10] for b in r[:4]), 2))
+            i += 64
+        else:
+            i += 1
+    return tags
+
+
+def dali_frame(rx: Sequence[int]) -> List[int]:
+    """The bytes of one DALI frame: address and data from the controller, one byte of answer."""
+    bits = manchester_bits(rx, 8 * (len(rx) - 1))
+    return [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
