@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" role="img" aria-label="CAN on the pins of the RTL: the chip gives way to another node, then sends again and is acknowledged" font-family="system-ui, sans-serif">
+<rect width="1000" height="400" fill="#ffffff"/>
+<text x="150.0" y="24.0" fill="#191919" font-size="15" text-anchor="start" font-weight="600">The chip starts together with another node, and gives way</text>
+<rect x="288.3" y="44.0" width="34.6" height="102.0" fill="#e9f2fc"/>
+<text x="20.0" y="78.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">B1, chip sends</text>
+<text x="20.0" y="132.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">B2, the bus</text>
+<polyline points="150.0,56.0 219.9,56.0 219.9,82.0 289.1,82.0 289.1,56.0 980.0,56.0" fill="none" stroke="#257de0" stroke-width="2"/>
+<polyline points="150.0,110.0 219.2,110.0 219.2,136.0 323.1,136.0 323.1,110.0 357.6,110.0 357.6,136.0 392.4,136.0 392.4,110.0 427.0,110.0 427.0,136.0 461.5,136.0 461.5,110.0 496.1,110.0 496.1,136.0 530.8,136.0 530.8,110.0 565.4,110.0 565.4,136.0 600.0,136.0 600.0,110.0 634.6,110.0 634.6,136.0 807.7,136.0 807.7,110.0 842.4,110.0 842.4,136.0 877.0,136.0 877.0,110.0 946.1,110.0 946.1,136.0 980.0,136.0" fill="none" stroke="#666666" stroke-width="2"/>
+<text x="328.9" y="166.0" fill="#666666" font-size="13" text-anchor="start" font-weight="normal">Bit 2 of the identifier: the chip sends 1 and reads 0. It lets go of the bus; the other frame is not disturbed.</text>
+<text x="150.0" y="214.0" fill="#191919" font-size="15" text-anchor="start" font-weight="600">It sends again when the bus is free, and is acknowledged</text>
+<rect x="841.7" y="234.0" width="34.9" height="102.0" fill="#e9f2fc"/>
+<text x="20.0" y="268.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">B1, chip sends</text>
+<text x="20.0" y="322.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">B2, the bus</text>
+<polyline points="150.0,272.0 217.4,272.0 217.4,246.0 252.0,246.0 252.0,272.0 286.6,272.0 286.6,246.0 321.2,246.0 321.2,272.0 355.8,272.0 355.8,246.0 424.9,246.0 424.9,272.0 459.5,272.0 459.5,246.0 528.7,246.0 528.7,272.0 563.3,272.0 563.3,246.0 597.9,246.0 597.9,272.0 736.2,272.0 736.2,246.0 770.8,246.0 770.8,272.0 805.4,272.0 805.4,246.0 980.0,246.0" fill="none" stroke="#257de0" stroke-width="2"/>
+<polyline points="150.0,326.0 219.0,326.0 219.0,300.0 253.6,300.0 253.6,326.0 288.2,326.0 288.2,300.0 322.8,300.0 322.8,326.0 357.4,326.0 357.4,300.0 426.5,300.0 426.5,326.0 461.1,326.0 461.1,300.0 530.3,300.0 530.3,326.0 564.9,326.0 564.9,300.0 599.4,300.0 599.4,326.0 737.8,326.0 737.8,300.0 772.4,300.0 772.4,326.0 806.9,326.0 806.9,300.0 841.7,300.0 841.7,326.0 876.5,326.0 876.5,300.0 980.0,300.0" fill="none" stroke="#666666" stroke-width="2"/>
+<text x="876.5" y="356.0" fill="#666666" font-size="13" text-anchor="end" font-weight="normal">ACK: the chip sends 1, the nodes that got the frame right pull the bus low.</text>
+<text x="980.0" y="386.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">250 kbit/s, one bit is 4 us. Recorded from the RTL (test_buses.py).</text>
+</svg>
