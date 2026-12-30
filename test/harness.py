@@ -38,11 +38,14 @@ WRITE_LATENCY = 4
 class LivePeer:
     """Runs a peer model from fw/peers.py against the chip's own pads: each tick the model
     sees the pad levels, and the levels it sets are applied to the pads on the cycle it asks
-    for, as they are in the ISS."""
+    for, as they are in the ISS. `initial` gives the levels of pins that are not pulled up."""
 
-    def __init__(self, chip, device):
+    def __init__(self, chip, device, initial=None):
         self.chip, self.device = chip, device
         self.pad = [1] * 13
+        for pin, level in (initial or {}).items():
+            self.pad[pin] = level
+            chip.ext = chip.ext & ~(1 << pin) | level << pin
         self.ext = [1] * 13                        # where fw.peers.Wire starts from
         self.trace = []                            # (tick, pin, level) changes
         device.attach(self)
@@ -51,6 +54,16 @@ class LivePeer:
     def set_external(self, pin, level, at):
         assert at > self.chip.k, "a peer can only change the future"
         self.chip.stim.setdefault(at, []).append((pin, level))
+
+    @property
+    def c(self):
+        return self.chip.k
+
+    @property
+    def oe(self):
+        """Which B pins the chip drives."""
+        bits = int(self.chip.dut.uio_oe.value)
+        return [bits >> p & 1 for p in range(8)]
 
     def step(self):
         now = int(self.chip.dut.uio_in.value)
@@ -128,28 +141,65 @@ class Chip:
     # -- host SPI (mode 0, MSB first) ---------------------------------------------------
 
     async def xfer(self, data):
+        await self.select()
+        got = await self.clock(data)
+        await self.deselect()
+        return got
+
+    async def select(self):
         self.cs = 0
         await self.ticks(self.half)
-        got = []
         self.first_rises = []                      # tick of each byte's first SCK rise
+
+    async def _bit(self, bit):
+        """One SCK pulse. The level of MISO just before the rising edge."""
+        self.sck, self.mosi = 0, bit
+        await self.ticks(self.half)
+        got = self.miso
+        self.sck = 1
+        await self.tick()
+        self.last_rise = self.k
+        await self.ticks(self.half - 1)
+        return got
+
+    async def clock(self, data):
+        got = []
         for byte in data:
             v = 0
             for i in range(7, -1, -1):
-                self.sck, self.mosi = 0, (byte >> i) & 1
-                await self.ticks(self.half)
-                v = (v << 1) | self.miso           # sampled just before the rising edge
-                self.sck = 1
-                await self.tick()
-                self.last_rise = self.k
+                v = v << 1 | await self._bit(byte >> i & 1)
                 if i == 7:
-                    self.first_rises.append(self.k)
-                await self.ticks(self.half - 1)
+                    self.first_rises.append(self.last_rise)
             got.append(v)
         self.sck = 0
+        return got
+
+    # A byte that has yet to come can be read within 8 SCK pulses of its arrival. The chip takes
+    # the next byte of a read at the last pulse of the byte before it, so the host stops just
+    # before that pulse, waits until the FIFO must have the byte, and goes on.
+
+    async def open_read(self, addr):
+        """Start a read burst and stop before the last pulse of the address."""
+        await self.select()
+        bits = [x >> i & 1 for x in (0x80, addr) for i in range(7, -1, -1)]
+        for b in bits[:-1]:
+            await self._bit(b)
+        self.sck, self.held = 0, bits[-1]
+
+    async def next_byte(self):
+        """The next byte of the burst, which must be there by now. Stops before the last pulse."""
+        await self._bit(self.held)
+        v = 0
+        for _ in range(7):
+            v = v << 1 | await self._bit(0)
+        self.sck, self.held = 0, 0
+        await self.ticks(self.half)
+        return v << 1 | self.miso
+
+    async def deselect(self):
         await self.ticks(self.half)
         self.cs = 1
         await self.ticks(2 * self.half)
-        return got
 
     async def write(self, addr, data):
         await self.xfer([0x00, addr] + list(data))

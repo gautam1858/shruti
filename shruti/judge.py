@@ -20,7 +20,9 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 FROZEN = "The hardware was finished first; these were written afterwards"
-NEW = ("dshot", "wiegand", "ps2_device", "onewire", "ws2812")
+NEW = ("dshot", "wiegand", "ps2_device", "onewire", "ws2812", "jtag", "swd", "rc5_tx")
+RTL = {"test_protocols": "WS2812 to 1-Wire and I2C reads on the RTL",
+       "test_buses": "CAN, USB, JTAG, SWD and RC-5 on the RTL"}
 
 
 def _run(args, cwd=ROOT, env=None):
@@ -78,8 +80,9 @@ def _start_tests(pool):
                                   ("make", shutil.which("make")),
                                   ("cocotb", importlib.util.find_spec("cocotb"))) if not there]
     if not missing:
-        jobs.append(("new protocols on the RTL, device models", pool.submit(
-            _run, ["make", "COCOTB_TEST_MODULES=test_protocols", "FST="], ROOT / "test")))
+        jobs += [(what, pool.submit(_run, [
+            "make", f"COCOTB_TEST_MODULES={module}", "FST=", f"SIM_BUILD=sim_build/{module}",
+            f"COCOTB_RESULTS_FILE=results_{module}.xml"], ROOT / "test")) for module, what in RTL.items()]
     return jobs, missing
 
 
