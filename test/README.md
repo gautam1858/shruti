@@ -1,6 +1,6 @@
 # test: the RTL against the models
 
-[cocotb](https://docs.cocotb.org/en/stable/) tests on Icarus Verilog 12. They load programs over the chip's SPI port, as a host does, and put the device models of `fw/peers*.py` on its pins.
+[cocotb](https://docs.cocotb.org/en/stable/) tests on Icarus Verilog 12 or later (the netlist needs 13). They load programs over the chip's SPI port, as a host does, and put the device models of `fw/peers*.py` on its pins.
 
 | File | What it tests |
 | --- | --- |
