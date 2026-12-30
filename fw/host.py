@@ -2,7 +2,7 @@
 FIFO words are not plain bytes. Pure Python, no dependencies, so a MicroPython host can use
 the same functions."""
 
-from typing import List, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 
 def spi_burst(data: Sequence[int], keep: bool = False) -> List[int]:
@@ -168,3 +168,132 @@ def ds18b20_celsius(scratchpad: Sequence[int]) -> float:
         raise ValueError("bad scratchpad CRC")
     raw = scratchpad[1] << 8 | scratchpad[0]
     return (raw - 0x10000 if raw & 0x8000 else raw) / 16
+
+
+# -- CAN, for fw/can_rx.s and fw/can_tx.s ------------------------------------------------------
+# A frame is (identifier, extended, remote, data).
+
+
+def _power(at_least: float) -> int:
+    n = 1
+    while n < at_least:
+        n *= 2
+    return n
+
+
+def can_build(rate: int, hz: int = 60_000_000, send: bool = False) -> dict:
+    """Assembly settings of fw/can_rx.s, or of fw/can_tx.s with `send`, for a bit rate."""
+    bit = round(hz / rate)
+    if not 60 <= bit <= 480:
+        raise ValueError(f"{bit} cycles per bit: the programs are for 60 to 480")
+    if abs(bit * rate / hz - 1) > 0.001:
+        raise ValueError(f"{rate} bit/s is not a whole number of cycles at {hz} Hz")
+    tail = min(60, max(15, bit // 8))
+    win = _power(bit / 2 + 0.5)
+    if send:
+        quiet = _power(5.25 * bit)
+        return {"BIT": bit, "TAIL": tail, "SP": bit - tail, "QUIET": quiet,
+                "HOLD": 21 * bit // 2 - quiet, "JOIN": _power(bit / 2)}
+    return {"BIT": bit, "TAIL": tail, "SP": bit - tail, "WIN": win, "GAP": bit - win,
+            "QUIET": _power(2 * bit)}
+
+
+def can_crc(bits: Sequence[int]) -> int:
+    """CAN's CRC-15 of the bits from SOF to the end of the data; 0 over data and CRC together."""
+    crc = 0
+    for b in bits:
+        crc = (crc << 1 ^ (0x4599 if (crc >> 14 ^ b) & 1 else 0)) & 0x7FFF
+    return crc
+
+
+def _bits(value: int, n: int) -> List[int]:
+    return [value >> k & 1 for k in range(n - 1, -1, -1)]
+
+
+def can_bits(identifier: int, data: Sequence[int] = (), extended: bool = False, remote: bool = False,
+             length: Optional[int] = None) -> List[int]:
+    """The bits of a frame as they go on the wire, stuffed, with CRC, a free ACK slot and the
+    end of frame. `length` is the length a remote frame asks for."""
+    if not 0 <= identifier < (1 << 29 if extended else 1 << 11) or len(data) > 8 or remote and data:
+        raise ValueError("not a CAN frame")
+    n = len(data) if length is None else length
+    if extended:
+        bits = [0] + _bits(identifier >> 18, 11) + [1, 1] + _bits(identifier, 18) + [int(remote), 0, 0]
+    else:
+        bits = [0] + _bits(identifier, 11) + [int(remote), 0, 0]
+    bits += _bits(n, 4)
+    for d in data:
+        bits += _bits(d, 8)
+    bits += _bits(can_crc(bits), 15)
+    out: List[int] = []
+    run = 0
+    for b in bits:
+        run = run + 1 if out and out[-1] == b else 1
+        out.append(b)
+        if run == 5:
+            out.append(1 - b)
+            run = 1
+    return out + [1] * 10                     # CRC delimiter, ACK slot, delimiter, end of frame
+
+
+def can_tx_bytes(bits: Sequence[int]) -> List[int]:
+    """TX FIFO bytes for fw/can_tx.s: MSB first, filled up with 1s."""
+    bits = list(bits) + [1] * (-len(bits) % 8)
+    return [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
+
+
+def can_result(bits: Sequence[int], rx: Sequence[int]) -> tuple:
+    """What became of a frame sent with fw/can_tx.s, from the bytes it read back: ("acknowledged",
+    n), ("lost", n) to a frame with a lower identifier, ("error", n) or ("not acknowledged", n),
+    with n the number of the bit where it was decided."""
+    back = [b for x in rx for b in _bits(x, 8)]
+    field, run, k = [], 0, 0                 # places of the bits that decide who may go on
+    while len(field) < 14 or len(field) < 33 and bits[field[13]]:
+        run = run + 1 if k and bits[k] == bits[k - 1] else 1
+        field.append(k)
+        k += 1
+        if run == 5:                         # a stuffed bit follows
+            run, k = 1, k + 1
+    ack = len(bits) - 9
+    for n, (want, got) in enumerate(zip(bits, back)):
+        if want != got:
+            if n == ack:
+                return "acknowledged", n
+            return ("lost" if want and n in field else "error"), n
+    return "not acknowledged", ack
+
+
+class CanReceiver:
+    """The host's half of fw/can_rx.s. Give it the bytes as they come; `add` returns True when
+    the frame must be acknowledged now: the last CRC bit has just come and the CRC is right.
+    That works for 11-bit identifiers, whose CRC ends with a byte. `end` (SYNC flag 1) returns
+    the frame, or None if it was damaged, and gets ready for the next one."""
+
+    def __init__(self):
+        self.bits: List[int] = []
+
+    def _length(self) -> int:
+        """Bits up to the end of the CRC, 0 while that is not known."""
+        b = self.bits[6:]
+        at = 35 if len(b) > 13 and b[13] else 15
+        if len(b) < at + 4:
+            return 0
+        n = int("".join(map(str, b[at:at + 4])), 2)
+        remote = b[32] if at == 35 else b[12]
+        return at + 4 + 15 + (0 if remote else 8 * min(n, 8))
+
+    def add(self, byte: int) -> bool:
+        self.bits += _bits(byte, 8)
+        n = self._length()
+        return n > 0 and len(self.bits) - 6 == n and can_crc(self.bits[6:]) == 0
+
+    def end(self):
+        b, n = self.bits[6:], self._length()
+        self.bits = []
+        if n == 0 or len(b) < n or can_crc(b[:n]):
+            return None
+        number = lambda i, k: int("".join(map(str, b[i:i + k])), 2)
+        extended = bool(b[13])
+        at = 39 if extended else 19
+        return ((number(1, 11) << 18 | number(14, 18)) if extended else number(1, 11), extended,
+                bool(b[32] if extended else b[12]), [number(at + 8 * i, 8) for i in range((n - at - 15) // 8)])
