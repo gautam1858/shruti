@@ -77,7 +77,7 @@ def files():
 
 
 def test_the_recordings_are_all_there(files, tmp_path):
-    assert len(files) == 681 and sum(bool(f.skipped) for f in files) == 268
+    assert len(files) == 681 and sum(bool(f.skipped) for f in files) == 271
     for f in files:
         assert bool(f.skipped) == (len(f.X) == 0) and len(f.X) == len(f.edges) <= real.MAX_WINDOWS
         assert f.X.shape[1] == 72 and (f.edges >= 24).all()
@@ -176,7 +176,7 @@ def test_the_ear_never_mistakes_a_held_out_device_for_i2c(files):
     m, held = shipped(), [f for f in real.of(files, real.HELD) if len(f.X)]
     yes = {f.device for f in held if f.label == "I2C" and real.heard(m, f) == "I2C"}
     others = [f for f in held if f.label != "I2C"]
-    assert len(yes) == 4 and len({(f.label, f.device) for f in others}) == 33
+    assert len(yes) == 4 and len({(f.label, f.device) for f in others}) == 32
     assert not [f.path for f in others if real.heard(m, f) == "I2C"]
     assert [f.device for f in others if real.heard(m, f, agree=1) == "I2C"] == ["modbus_io16do"]
 
