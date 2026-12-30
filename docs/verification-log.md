@@ -18,6 +18,7 @@ The submission's verification report is built from this log: every defect found,
 | Proving new firmware (WS2812, SPI bursts), 27 Dec | | | | | 2 | 2 |
 | Proof verdicts against random runs on the ISS (SPI slave, I2C target), 27 Dec: holes in the proofs, the contracts and the random runs | | | | | 5 | 5 |
 | Moving the core clock from 50 to 60 MHz, 28 Dec | | | 1 | | 1 | 2 |
+| Receivers played recordings of real devices, 30 Dec | | | 1 | | 1 | 2 |
 | Gate-level simulation (CI, and locally on the Yosys netlist) | | | | 1 | 1 | 2 |
 | Formal properties of the Event Machine (SymbiYosys, 8 Oct) | | | | 0 | | 0 |
 | Audit of README, spec and datasheet claims against the evidence (5-8 Oct) | 10 | | | | | 10 |
@@ -299,3 +300,21 @@ An outside opinion (29 Dec): `test/test_sigrok.py` saves the RTL's pins, one sam
 - **PS/2:** it prints a frame at the first clock of the next one and then forgets that clock, so every second frame of a run is misread. The recorded waveform has 11 clocks a frame. The test gives it one frame at a time.
 - **WS2812:** it calls a bit 1 if the line is high for more than half of it, which fits the original parts. `ws2812.s` for current parts holds a 1 high for exactly half, within the datasheet, and the decoder reads 0. The test uses the OLD build.
 sigrok checks what the bits say, not the timing limits; those are the contracts' and the models' job. The tests are skipped where `sigrok-cli` is not installed, which includes the GitHub runs today.
+
+### Firmware for the remaining buses (30 Dec)
+
+JTAG, SWD, RC-5, a Manchester receiver, CAN and a low-speed USB device, with the hardware as it was. How each was checked is in `after-the-rtl.md`. What was found:
+
+- **A wrong label in the Ear's test set.** `ear/real.yaml` read the remote control's recordings from `IR Toy IRDETECT`, which has the 36 kHz carrier in it; the code is on `IR Toy IRRX`. The Ear had been scored on 120 windows of a carrier called Manchester. It came out because the Manchester receiver read nothing sensible there. On the right signal the recordings are too short for one window, so the held-out devices are 44 instead of 45 and Manchester has one of them, with 5 windows, all wrong. The weights did not change: the remote had never been trained on.
+- **And a trap in correcting it.** Held-out devices are drawn by a hash over the devices of a class. With one device fewer the draw moved an RFID card, which the weights are trained on, into the held-out half, where it scored 100%. The draw is now pinned to the one used in training (`DRAWN` in `ear/real.py`), and a test fails if a training device moves.
+- **A receiver that never gave up.** `usb_ls_rx.s` took a line that was already idle when it started for a packet without an end. One recording begins like that; no model had.
+- **An invariant that was not one.** The first loop invariant for `rc5_tx.s` left out that the line may still be at either level half a bit before the end. The prover refused it at once.
+- **An estimate that was wrong.** The write-up said that CAN and low-speed USB do not fit 32 words, because of the CRC. Nobody had tried. The CRC is the host's now.
+- **A gap in what we said, not in what we proved.** Three contracts, for the UART receiver, the SPI master and the write-only I2C master, cover two bytes from reset. The README and the write-up let a reader think that all of them cover any number; both say so now.
+
+Planted bugs, one at a time:
+
+- **RTL bus tests (`test/test_buses.py`):** 13 bugs in the programs: a transmitter that does not give way, stuffed bits left in, no acknowledgement, TDO in the wrong order, SWDIO not let go, a USB receiver that hears its own packets, a line resting high and so on. 12 caught. The 13th samples a Manchester bit an eighth of a half bit after its middle instead of half of one, which makes no difference on clean edges; five tests on the simulator, with a clock a fifth off or late edges, fail on it.
+- **Contract of `rc5_tx.s`:** 6 bugs, all refused, each counterexample confirmed on the simulator.
+- **Measured on the RTL, not chosen:** the 1.88 us of a CAN acknowledgement at 125 kbit/s and the 6.3 bit times of a USB answer are what the tests print, with the host's reading over SPI in them. The first version of the USB host took 8.1, because it waited for the most stuffed bits a byte can have instead of counting them.
+- **A test that passed by luck.** The CAN node ran at 500 kbit/s first, passed alone and failed in the full suite. The model host cannot look at both engines within the 11 us between two frames. It runs at 250 kbit/s now and passes from six start offsets.

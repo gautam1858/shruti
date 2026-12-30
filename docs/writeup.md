@@ -11,7 +11,19 @@ The chip has four parts:
 - a trigger with a flight recorder (**Watch**);
 - an SPI port through which a host loads all programs and weights.
 
-**What to believe.** Nothing here has run on silicon, on an FPGA board or against a real device. The claims come from models, the RTL, formal proofs and the routed netlist, and each says which. The one exception is the Ear's accuracy on real devices, measured on recordings that other people made of real hardware (section 4).
+**In one minute:**
+
+| | | Shown by |
+| --- | --- | --- |
+| It names a bus before it speaks | I2C right on 94% of windows from real devices it was not trained on, UART 67%, SPI only 27% | recordings of 44 devices (section 4) |
+| It loads only firmware whose timing is proved | 19 contracts, each for all data and every bit period in a range; 16 of them for any number of bytes | a solver, in minutes on a laptop (section 5) |
+| New protocols need no new hardware | ten, written after the RTL was finished, from LEDs to a CAN node and a USB mouse | the RTL, sigrok's decoders, 6,940 frames recorded from real devices (section 6) |
+| The loop closes | listens to an I2C master, names the bus, loads the proved target and answers the next poll | the RTL, with the host's own code (section 7) |
+| It fits and it is fast enough | 59.6% of 8x4 tiles, 60 MHz with 1.96 ns to spare | the routed layout (section 9) |
+
+To write a protocol of your own, [follow this page](new-protocol.md); it takes about ten minutes. To check the claims, run `make judge`.
+
+**What to believe.** Nothing here has run on silicon, on an FPGA board or against a real device. The claims come from models, the RTL, formal proofs and the routed netlist, and each says which. Two things have been measured on recordings that other people made of real hardware: how well the Ear names a bus (section 4), and whether five of the receivers read what was on the wire (section 6).
 
 ## 1. The problem in one picture
 
@@ -84,11 +96,11 @@ The loop has no delay to tune. The bit period is a register that the host writes
 | UART | Transmit and receive, 300 baud to 3 Mbaud | 12, 17 |
 | SPI | Master and slave, modes 0-3, any number of bytes per select | 19 (20), 15 or 18 |
 | I2C | Master at 100 and 400 kHz with reads and repeated START; target with clock stretching, writes and reads | 19, 32 + 23 |
-| WS2812, DShot, Wiegand, PS/2 device, 1-Wire master | Written after the RTL was finished (section 6) | 13, 17, 15, 22, 18 |
+| WS2812, DShot, Wiegand, PS/2 device, 1-Wire master, JTAG, SWD, RC-5, Manchester, CAN, low-speed USB | Written after the RTL was finished (section 6) | 11 to 32 |
 
 Two protocols run at once, one per engine, or one protocol uses both.
 
-Each program is tested four ways: on the instruction set simulator against a model of the device at the other end; by the prover against its contract; on the RTL against the same device models; and, for seven of them, by sigrok's decoders reading the RTL's pins. The last one matters because it shares nothing with this project. The device models and the firmware have the same author, and a misread datasheet would be in both. sigrok's decoders agreed on UART, SPI in all four modes, I2C at both speeds, WS2812, 1-Wire, PS/2 and Wiegand, down to the flash ID and the temperature inside the frames (`test/test_sigrok.py`).
+Each program is tested up to four ways: on the instruction set simulator against a model of the device at the other end; by the prover against its contract; on the RTL against the same device models; and by sigrok's decoders reading the RTL's pins. The last one matters because it shares nothing with this project. The device models and the firmware have the same author, and a misread datasheet would be in both. sigrok's decoders agreed on every protocol they know: UART, SPI in all four modes, I2C at both speeds, WS2812, 1-Wire, PS/2, Wiegand, JTAG, SWD, RC-5, CAN and USB, down to the flash ID and the temperature inside the frames (`test/test_sigrok.py`, `test/test_buses.py`).
 
 ## 4. Listening
 
@@ -102,11 +114,11 @@ An answer comes with a **confident** flag: the best score beats the second by a 
 
 ### Simulated buses and real devices
 
-The first weights were trained on simulated buses only, and on simulated buses they were right 94.8% of the time. Before any board was at hand there was another way to meet real devices: the [sigrok](https://sigrok.org) project publishes recordings that logic analysers made of real hardware. 413 of them, from 84 devices, are long enough and sampled finely enough to be cut into windows as the chip would (`ear/real.yaml` lists them). On those the first weights named UART right on 60% of windows, and SPI on 6%.
+The first weights were trained on simulated buses only, and on simulated buses they were right 94.8% of the time. Before any board was at hand there was another way to meet real devices: the [sigrok](https://sigrok.org) project publishes recordings that logic analysers made of real hardware. 410 of them, from 83 devices, are long enough and sampled finely enough to be cut into windows as the chip would (`ear/real.yaml` lists them). On those the first weights named UART right on 60% of windows, and SPI on 6%.
 
 **The simulator had been too tidy.** Its data was random bytes, where real devices send repeats, counters, text and long runs of zeros. Its SPI data always moved one cycle after the clock, and its JTAG data in the same cycle, so the network had learned to tell two simulators apart, not two buses. Both were corrected. On the corrected simulator the first weights fell from 94.8% to 75.4%, which is closer to the truth about them.
 
-The shipped weights are trained on the corrected simulator plus recordings from half of the devices. The other half, 45 of the 84, was drawn by a hash of the device's name before any training on real windows, and was scored once, at the end. Every device counts the same, whatever the length of its recordings.
+The shipped weights are trained on the corrected simulator plus recordings from half of the devices. The other half, 44 of the 83, was drawn by a hash of the device's name before any training on real windows, and was scored once, at the end. Every device counts the same, whatever the length of its recordings.
 
 | | Simulated, held out: right | Real devices held out | First weights: right | Shipped weights: right | Confident | Right when confident |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -114,7 +126,7 @@ The shipped weights are trained on the corrected simulator plus recordings from 
 | UART | 70% | 11 | 60% | **67%** | 13% | 75% |
 | SPI | 82% | 6 | 6% | **27%** | 4% | 89% |
 | Low-speed USB | 99% | 2 | 97% | 97% | 96% | 100% |
-| Manchester | 74% | 2 | 33% | 17% | 10% | 0% |
+| Manchester | 74% | 1 | 0% | 0% | 20% | 0% |
 | CAN | 92% | 1 | 0% | 0% | 19% | 0% |
 | JTAG/SWD | 72% | 1 | 100% | 67% | 0% | - |
 | PS/2 | 100% | 1 | 100% | 0% | 0% | - |
@@ -123,19 +135,20 @@ What to read from it:
 
 - **I2C is recognised on real hardware,** and it is the bus that the demonstration in section 7 answers on.
 - **SPI is mostly not.** Half of the windows are called JTAG, which is a clock with data lines too. The Ear sees edge timing, not what a chip select means.
-- **The last four rows say little.** They rest on one or two devices each. The PS/2 keyboard and the one CAN bus are named wrong throughout.
+- **The last four rows say little.** They rest on one device each. The PS/2 keyboard, the CAN bus and the DALI bus that stands for Manchester are named wrong throughout.
+- **One device had to go.** Until 30 December the Manchester row had a second device, a remote control, and said 17%. Its recordings had been read from the wrong signal, which carries the 36 kHz carrier and not the code. On the right one they are too short for a single window. The weights and the draw are the same as before.
 - **It got more cautious.** The first weights were confident on 48% of windows from buses that are none of the eight, the shipped ones on 24%; nearly all of that is full-speed USB called low-speed USB.
 
 The two confusion matrices are side by side in [`ear/REPORT.md`](../ear/REPORT.md).
 
 ### What a host should act on
 
-A single confident window is not enough to start driving a bus. The host software waits for three in a row with the same name. On the 228 held-out recordings:
+A single confident window is not enough to start driving a bus. The host software waits for three in a row with the same name. On the 225 held-out recordings:
 
 | | First weights | Shipped weights |
 | --- | --- | --- |
 | Recordings given a wrong name | 25 | 3 (two of full-speed USB as low-speed USB, one of CAN as UART) |
-| Of the 33 devices that are not I2C, called I2C | 0 | 0 |
+| Of the 32 devices that are not I2C, called I2C | 0 | 0 |
 | The same with one confident window instead of three | 3 | 1, an RS-485 bus |
 | Of the 12 I2C devices, called I2C before the recording ends | 8 | 4 |
 
@@ -183,15 +196,17 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
 - They are about the instruction set's definition. That the RTL implements it is shown by cycle-exact comparison on random programs and by 27 properties of the engine proved in SymbiYosys, not by one proof from end to end.
 - The I2C target is two programs with a proof each. That the two together make a correct target is an argument on paper, checked by simulation.
 - The PS/2 device is proved while the PC leaves the clock alone; taking the clock is tested. The bus-free time between two I2C transactions is measured, not proved.
+- Three contracts cover two bytes from reset and not any number: the UART receiver, the SPI master and the write-only I2C master. The 19-word I2C master, which also reads, is proved for any sequence of bus steps.
+- The CAN, USB and Manchester programs have no contract, and `shruti load` refuses them. The receivers wait for an edge with a time limit, which the prover does not support.
 - A contract can be wrong. Two were (section 8).
 
 The idea of checking code before it is allowed to run goes back to proof-carrying code (Necula and Lee, 1996), with a difference: no proof travels with the program here. The host runs the prover, so the prover must be trusted. MarcosAsh's entry in this competition refuses unproved firmware on the chip itself, which Shruti does not.
 
 ## 6. Flexibility after the hardware was finished
 
-The Verilog has not changed since commit 733f9ab. These programs came later, as firmware only (`after-the-rtl.md`; `git diff 733f9ab HEAD -- 'src/*.v' isa/` prints nothing):
+The Verilog has not changed since commit 733f9ab. These programs came later, as firmware only ([after-the-rtl.md](after-the-rtl.md); `git diff 733f9ab HEAD -- 'src/*.v' isa/` prints nothing). [new-protocol.md](new-protocol.md) shows how one is written, proved and loaded.
 
-| Protocol | Words | Proved for | Checked by |
+| Protocol | Words | Proved for | Checked by, all of them on the RTL too |
 | --- | --- | --- | --- |
 | WS2812 LEDs | 13 | any number of bytes | datasheet limits on every pulse; sigrok |
 | DShot motor commands | 17 | any number of frames | pulse widths, checksum |
@@ -199,6 +214,23 @@ The Verilog has not changed since commit 733f9ab. These programs came later, as 
 | PS/2 keyboard | 22 | any number of frames, with the clock left alone | a PC model that takes the clock at any moment; sigrok |
 | 1-Wire master with search | 18, 18 and 19 | any number of slots; resets | a DS18B20 at both ends of its timing range; sigrok |
 | Reads from the I2C target | 23 | any number of transactions | an I2C master with repeated START |
+| JTAG master, 5 MHz | 16 | any number of words | two TAPs in a chain; sigrok |
+| SWD master, 2.5 MHz | 26 | any number of words | a debug port with WAIT and parity; sigrok |
+| RC-5 remote control | 12 | any number of frames | every half bit; sigrok |
+| Manchester receiver | 11 | not proved | a remote control, ten RFID cards and a DALI bus, recorded |
+| CAN 2.0 node | 32 and 23 | not proved | nodes that arbitrate and check; sigrok; 442 recorded frames |
+| Low-speed USB device | 23 and 32 | not proved | a PC that enumerates a mouse; sigrok; 6,317 recorded packets |
+
+![CAN arbitration on the pins of the RTL](can-arbitration.svg)
+
+![A USB packet and the chip's answer on the pins of the RTL](usb-answer.svg)
+
+**CAN and USB are split between chip and host.** The engines do what has a deadline in cycles: bit timing, stuffing, arbitration, the end of a packet. The host does what has a deadline in bytes: CRCs, addresses, the decision to answer. Two deadlines cross the SPI link, and both were measured on the RTL:
+
+- A CAN frame must be acknowledged within one bit time of its last CRC bit. At 125 kbit/s the host's answer arrives 1.9 us before the last moment. At 250 kbit/s and more it would be late, so the chip then listens and sends while another node acknowledges.
+- A USB device must answer within 6.5 bit times. The chip's answers start after 6.3, if the host needs 0.5 us to check a packet.
+
+**On recordings.** The receivers were also played recordings of real devices from the sigrok project and compared with sigrok's own decoders, frame by frame: 442 CAN frames, 6,317 USB packets, 56 frames of a remote control, 98 readings of RFID cards and 27 DALI bytes. All but one are the same. The exception is a remote control frame with noise in it, which sigrok refuses and the chip misreads. One recording found a bug: the USB receiver took a line that was already idle for a packet that never ends.
 
 A protocol may be longer than a program. The host can change one engine's program while the other carries on: one engine runs a 1-Wire master of 55 words in three proved programs.
 
@@ -208,10 +240,8 @@ A protocol may be longer than a program. The host can change one engine's progra
 | --- | --- |
 | 10BASE-T Ethernet | 3 cycles per half bit, about one instruction per edge. And the host link carries 7.5 Mbit/s against a line rate of 10, with 4 bytes of buffer: a frame would run dry |
 | Full-speed USB | 5 cycles per bit; the UART receiver alone needs 9 |
-| Low-speed USB | 40 cycles per bit are enough for the bits. A device must also undo bit stuffing, check a CRC and answer within 6.5 bit times, 260 cycles. There is no CRC hardware and 32 words do not hold it |
-| CAN | 120 cycles per bit at 500 kbit/s, but bit stuffing, a 15-bit CRC and arbitration together do not fit 32 words |
 
-The last two rows are estimates from the size of the working programs; those two have not been tried.
+Until 30 December this table also listed CAN and low-speed USB, on an estimate that the CRC would not fit. It does not, and it does not have to: a CRC has no deadline in cycles, so the host can do it.
 
 ## 7. The loop closed
 
@@ -234,7 +264,7 @@ master     next poll: ACK. Reads three registers, writes one, reads them again: 
 
 In the same test on an SPI bus and on random noise, no engine starts and no pin is driven at any cycle.
 
-**With real traffic.** Two of the held-out recordings are also played to the RTL's pins, under the same host code. The chip hears an AD5258 potentiometer talk I2C, names it, and the host starts the proved target. It hears a TEMPer thermometer's USB traffic, names it low-speed USB, and stays silent, because there is no firmware for USB. These two were picked because they are short enough to simulate and are among those that the Ear names; section 4 has the figures for all of them.
+**With real traffic.** Two of the held-out recordings are also played to the RTL's pins, under the same host code. The chip hears an AD5258 potentiometer talk I2C, names it, and the host starts the proved target. It hears a TEMPer thermometer's USB traffic, names it low-speed USB, and stays silent, because only proved firmware is packed for the board and the USB programs are not proved. These two were picked because they are short enough to simulate and are among those that the Ear names; section 4 has the figures for all of them.
 
 **What this does not show:** the loop has not run on a board, and nothing has answered a real master. A recording can be listened to, not talked to.
 
@@ -255,11 +285,13 @@ Mistakes in documents and in tools are counted there too: the full table with ev
 
 A zero may mean that the method is blind. So the prover, the formal properties and the tests were given planted bugs, one at a time, and the log lists them with what caught each. Several test suites failed this at first and were extended: the random tests of the engines missed 3 bugs in the FIFOs, those of Watch missed 5 of 15.
 
-**Three bugs worth telling:**
+**Four mistakes worth telling:**
 
 - **The Ear's divider was off by one.** It divided by the window's length plus one. The result is rounded down, so it was nearly always the same, and every test that looked at the class passed. Two planted bugs in the divider got through the tests as well, so windows were built that sit exactly on the divider's corners. On their first run those found the real bug.
 - **A proof that proved the wrong thing.** The SPI slave's contract said that MISO stays released during a select it ignores. The proof passed. Random selects on the simulator then showed MISO still driven in the first cycle of the next select. Nothing in the proof had looked at that cycle. The I2C target's proofs, written next, were compared with random runs for 246 one-instruction changes of the two programs. Anything that is proved but fails in simulation is a hole, and four more came out.
 - **The counters that woke up unknown.** All tests of the RTL passed. In the simulation of the netlist the Ear's first answer was unknown, because the counters of its multiply stage had no reset. A chip would have started with whatever they held.
+
+- **A wrong label that looked like a result.** The Ear's score on a recorded remote control was poor, and it was published as such. Writing a receiver for the same remote showed why: the recording has two signals, and the score was for the one with the carrier. Correcting the label removed the device, and that nearly made things worse: the draw that decides who is held out then moved an RFID card, which the weights had been trained on, into the test, where it scored 100%. The draw is now pinned to the one that was trained with.
 
 To check the main claims on a fresh clone: `make judge` (proofs, a refused program, protocol tests).
 
@@ -283,13 +315,14 @@ The same Verilog builds for a Tang Nano 20K FPGA at 60 MHz with open tools (61% 
 ## 10. Limits
 
 - No real device has been on the other end of a wire yet, for any protocol.
-- The Ear names I2C and low-speed USB well on recorded real devices, UART on two windows in three, and SPI, CAN and Manchester poorly. PS/2 and JTAG have one device each in the test, too few to judge.
+- The Ear names I2C and low-speed USB well on recorded real devices, UART on two windows in three, and SPI poorly. CAN, PS/2, JTAG and Manchester have one device each in the test, too few to judge.
 - A bus that is none of the eight can be named confidently as one of them. A second flag is meant to catch that and mostly does not. "Confident" means "of these eight, this one".
 - CAN is named only near the four bit rates in its training, and never confidently in any test on simulated buses, so it does not appear on the class pins. UART is confident on 0 to 2% of simulated windows, and 13% of recorded ones.
 - The Ear must see a running bus. It needs 256 edges, or 65,536 ticks of a prescaler that the host sets, so a slow or quiet bus takes longer or gets no answer.
 - A window with one stray pulse shorter than any of the bus's own can be misnamed, because all times are measured against the shortest.
 - Weights belong to one core clock.
 - Watch has 2 monitors and 16 entries; the planned 4 and 32 would have passed 65% utilisation.
+- CAN and USB depend on a host that keeps up: the chip can acknowledge CAN frames at 125 kbit/s only, and with both engines busy the SPI link follows frames without pauses up to 250 kbit/s. USB answers are 0.2 bit times inside the limit.
 - 32 words is small. Programs that need more are split across engines or changed by the host between transactions.
 
 ## 11. Prior art

@@ -9,7 +9,7 @@
 ; that is the bit or its complement, by the protocol's polarity (fw.host.manchester_bits). After
 ; the last bit comes one sample of the resting line, then, when no more edges come, the bits left
 ; over in a byte of their own (0 to 7 of them, from the top) and SYNC flag 1.
-; Pin: B2; -D ROW=1 uses B6. 13 words.
+; Pin: B2; -D ROW=1 uses B6. 11 words.
 
 .equ QUIET 16
 .equ FALL 0

@@ -53,6 +53,10 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
 - **I2C target:** `fw/i2c_target.contract.yaml` (kind `i2c_target`) covers any number of transactions of any length, with STOPs and repeated STARTs. Every edge of the master has its own time, SDA may be anything while SCL is low, and the host answers at any time. The program polls both lines for as long as the master holds SCL high, so there is no single loop head to start an induction from. The proof cuts the program at five labels instead (`prove/cuts.py`) and shows that from each one, whatever the master does next, the next is reached with its invariant intact and with the right bytes, flags, holds and answers on the way. About 2 s.
 - **Reads from the I2C target:** `fw/i2c_target_read.contract.yaml` (kind `i2c_target_read`) covers the program that sends, while `i2c_target.s` has the same two pins on the other engine. It assumes what that program's contract guarantees and proves in return that the two never hold a line at the same time. About 10 s. That the two contracts add up to a working target is an argument on paper, checked by running both programs together on the ISS under random masters and hosts (`run_pair`), not by a proof of the pair.
 
-Still to come: the PS/2 device when the PC takes the clock (tested, not proved), and the I2C bus-free time across transactions.
+- **JTAG, SWD and RC-5:** `fw/jtag.contract.yaml`, `fw/swd.contract.yaml` and `fw/rc5_tx.contract.yaml`, each for any number of words. Three things in the format came with them. A line may rest at the level of its last data bit (`follows`). A contract can say when a pin must be let go (`released`), which is what keeps an SWD master and its target from driving against each other. And it can say what the bits of a word handed to the host mean (`returns`).
+
+**How far each proof reaches.** 16 of the 19 contracts hold for any number of bytes, frames or transactions. The other three, `uart_rx`, `spi_master` and `i2c_master`, cover two bytes from reset with every arrival time.
+
+Not proved: the PS/2 device when the PC takes the clock, the I2C bus-free time across transactions, and the CAN, USB and Manchester programs, which are tested. The receivers among them use WAIT with a time limit, which the symbolic executor does not support.
 
 Tests: `python -m pytest prove`.
