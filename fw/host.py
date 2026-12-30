@@ -297,3 +297,147 @@ class CanReceiver:
         at = 39 if extended else 19
         return ((number(1, 11) << 18 | number(14, 18)) if extended else number(1, 11), extended,
                 bool(b[32] if extended else b[12]), [number(at + 8 * i, 8) for i in range((n - at - 15) // 8)])
+
+
+# -- Low-speed USB, for fw/usb_ls_rx.s and fw/usb_ls_tx.s --------------------------------------
+
+USB_PID = {1: "OUT", 9: "IN", 5: "SOF", 13: "SETUP", 3: "DATA0", 11: "DATA1", 2: "ACK", 10: "NAK",
+           14: "STALL"}
+
+
+def usb_crc16(data: Sequence[int]) -> int:
+    """USB's CRC of a data packet, as the two bytes that follow the data, low byte first."""
+    crc = 0xFFFF
+    for x in data:
+        crc ^= x
+        for _ in range(8):
+            crc = crc >> 1 ^ (0xA001 if crc & 1 else 0)
+    return crc ^ 0xFFFF
+
+
+def usb_crc5(value: int) -> int:
+    """USB's CRC of a token's 11 bits, address in bits 6..0 and endpoint in 10..7."""
+    crc = 0x1F
+    for k in range(11):
+        crc = crc >> 1 ^ (0x14 if (crc ^ value >> k) & 1 else 0)
+    return crc ^ 0x1F
+
+
+def usb_send(name: str, data: Sequence[int] = ()) -> List[int]:
+    """TX FIFO bytes of a handshake ("ACK", "NAK", "STALL") or a data packet."""
+    pid = [k for k in USB_PID if USB_PID[k] == name][0]
+    out = [0x80, pid | (pid ^ 15) << 4]
+    if pid & 3 == 3:
+        crc = usb_crc16(data)
+        out += list(data) + [crc & 0xFF, crc >> 8]
+    return out
+
+
+def usb_packet(rx: Sequence[int]):
+    """A received packet as (name, address, endpoint) for a token, (name, data) for data and
+    (name,) for a handshake; None if anything in it is wrong."""
+    if len(rx) < 2 or rx[0] != 0x80 or rx[1] & 15 ^ rx[1] >> 4 != 15:
+        return None
+    pid, body = rx[1] & 15, list(rx[2:])
+    if pid not in USB_PID:
+        return None
+    if pid & 3 == 1:
+        if len(body) != 2 or usb_crc5((body[1] << 8 | body[0]) & 0x7FF) != body[1] >> 3:
+            return None
+        return USB_PID[pid], body[0] & 0x7F, (body[1] & 7) << 1 | body[0] >> 7
+    if pid & 3 == 3:
+        if len(body) < 2 or usb_crc16(body[:-2]) != body[-1] << 8 | body[-2]:
+            return None
+        return USB_PID[pid], body[:-2]
+    return (USB_PID[pid],) if not body else None
+
+
+class UsbDevice:
+    """The host software's half of a low-speed USB device: control transfers on endpoint 0 for the
+    given descriptors, and reports for endpoint 1, sent once each. `packet` takes each received
+    packet and returns the bytes to send at once, or None."""
+
+    def __init__(self, descriptors: dict, reports: Sequence[Sequence[int]] = ()):
+        self.descriptors, self.reports = descriptors, [list(r) for r in reports]
+        self.address, self.new_address, self.configured = 0, None, 0
+        self.expect = None                       # what the next data packet belongs to
+        self.answer: List[int] = []              # control data still to send, in order
+        self.sending = None                      # (endpoint, data) waiting for its ACK
+        self.toggle = [1, 0]                     # DATA0 or DATA1 next, per endpoint
+        self.stall = False
+        self.log: List[str] = []
+
+    def reset(self):
+        """The bus was held low for more than 2.5 us."""
+        self.__init__(self.descriptors, self.reports)
+
+    def packet(self, rx: Sequence[int]):
+        p = usb_packet(rx)
+        reply = self._reply(p) if p else None
+        return usb_send(*reply) if reply else None
+
+    def _reply(self, p):
+        name = p[0]
+        if name in ("SETUP", "OUT", "IN"):
+            self.expect = None
+            if p[1] != self.address or p[2] > 1:
+                return None
+            if name != "IN":
+                self.expect = name
+                return None
+            if p[2] == 0 and self.stall:
+                return ("STALL",)
+            if p[2] == 1:
+                if not self.reports or not self.configured:
+                    return ("NAK",)
+                data = self.reports[0]
+            else:
+                data = self.answer[:8]
+            self.sending = (p[2], data)
+            return f"DATA{self.toggle[p[2]]}", data
+        if name == "ACK" and self.sending:
+            ep, data = self.sending
+            self.sending = None
+            self.toggle[ep] ^= 1
+            if ep == 1:
+                self.reports.pop(0)
+            else:
+                self.answer = self.answer[8:]
+                if self.new_address is not None:            # takes effect after the status stage
+                    self.address, self.new_address = self.new_address, None
+            return None
+        if name in ("DATA0", "DATA1") and self.expect:
+            kind, self.expect = self.expect, None
+            if kind == "SETUP":
+                self._setup(p[1])
+            return ("ACK",)
+        return None
+
+    def _setup(self, d):
+        """Standard requests: GET_DESCRIPTOR, SET_ADDRESS, SET and GET_CONFIGURATION, and HID's
+        SET_IDLE. Anything else is answered with STALL."""
+        kind, request, value, length = d[0], d[1], d[3] << 8 | d[2], d[7] << 8 | d[6]
+        self.toggle[0], self.answer, self.stall = 1, [], False
+        self.log.append(bytes(d).hex())
+        if request == 6 and value in self.descriptors:
+            self.answer = list(self.descriptors[value])[:length]
+        elif kind == 0 and request == 5:
+            self.new_address = value
+        elif kind == 0 and request == 9:
+            self.configured, self.toggle[1] = value, 0
+        elif kind == 0x80 and request == 8:
+            self.answer = [self.configured]
+        elif not (kind == 0x21 and request == 10):
+            self.stall = True
+
+
+# A mouse with three buttons, X and Y (the boot protocol's report: buttons, x, y).
+USB_MOUSE_REPORT = bytes.fromhex(
+    "05010902a1010901a1000509190129031500250195037501810295017505810105010930093115812"
+    "57f750895028106c0c0")
+USB_MOUSE = {
+    0x0100: bytes.fromhex("1201100100000008091201000001000000") + b"\x01",   # pid.codes test IDs
+    0x0200: bytes.fromhex("09022200010100a032") + bytes.fromhex("090400000103010200")
+    + bytes.fromhex("092110010001223200") + bytes.fromhex("0705810303000a"),
+    0x2200: USB_MOUSE_REPORT,
+}
