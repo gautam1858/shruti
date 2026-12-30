@@ -118,7 +118,7 @@ classes:
   Manchester:
     em4100_card: {files: rfid/em410*/rdm630/*, signals: [RFID]}
     dali: {files: dali/rako_rsrdali/*, signals: [D0]}
-    rc5_remote: {files: ir/rc-5/hama_8in1/*, signals: [IR Toy IRDETECT]}
+    rc5_remote: {files: ir/rc-5/hama_8in1/*, signals: [IR Toy IRRX]}     # IRDETECT is the 36 kHz carrier
   USB-LS:            # told from full speed by the shortest pulse: 667 ns, not 83 ns
     mwk01_keyboard: {files: usb/hid/keyboard_mouse_combo/riitek_rt-mwk01/*, signals: ["1", "2"]}
     rx250_mouse: {files: usb/hid/mouse/logitech_rx250/*, signals: [David Prowse, Demi Moore]}

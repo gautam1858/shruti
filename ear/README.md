@@ -9,7 +9,7 @@
 | `protosim.py` | Protocol simulator: edge streams for UART, SPI, I2C, low-speed USB, CAN, JTAG/SWD, PS/2 and Manchester, each checked by decoding it back |
 | `dataset.py`, `train.py` | Training data from the simulator, quantisation-aware training, export and evaluation of the exact integer model |
 | `captures.py` | Recordings of real buses from a logic analyser (sigrok's .sr, VCD, or CSV with a time column), in core clock cycles |
-| `real.py`, `real.yaml`, `real.npz` | Real devices: 413 recordings of 84 devices from the sigrok project's examples, cut into windows; which devices are trained on, which are held out, and the score |
+| `real.py`, `real.yaml`, `real.npz` | Real devices: 413 recordings of 84 devices from the sigrok project's examples, cut into windows (the 3 of one device are too short for any); which devices are trained on, which are held out, and the score |
 | `teach.py` | Retrains the Ear on such recordings, for `python -m shruti teach` |
 | `weights/default.*` | The current weights (`.hex`, loaded over SPI) and configuration (`.json`) |
 | `REPORT.md` | Accuracy, confusion matrix and out-of-distribution rates of the current weights |

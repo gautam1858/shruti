@@ -50,6 +50,10 @@ CLIPPED = HERE.parent / "test/recorded.json"
 MIN_SAMPLES, MAX_WINDOWS = 4, 40
 WEIGHT = 0.5                                 # recorded windows in training per simulated one
 FIT, MARGIN, HELD = "train", "margins", "held out"
+# In the draw when the shipped weights were trained, and so still in it, though it has no window: its
+# recordings had been read from the wrong signal, the 36 kHz carrier, and on the right one they are too
+# short. Without it the draw would call em4100_card held out, which the weights were trained on.
+DRAWN = [("Manchester", "rc5_remote")]
 
 
 @dataclass
@@ -136,6 +140,9 @@ def roles(files: Sequence[File]) -> Dict[Tuple[Optional[str], str], str]:
     for f in files:
         if len(f.X):
             by[f.label].add(f.device)
+    for label, device in DRAWN:
+        if any(f.device == device for f in files):
+            by[label].add(device)
     out = {}
     for label, devices in by.items():
         drawn = sorted(devices, key=lambda d: hashlib.sha256(f"{label}/{d}".encode()).hexdigest())

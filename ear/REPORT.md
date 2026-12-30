@@ -68,7 +68,7 @@ Recordings that logic analysers took of real hardware, from the sigrok project's
 | CAN | 1 | 6 | 127 | 0% | 19% | 0% |
 | JTAG/SWD | 1 | 1 | 3 | 67% | 0% | - |
 | PS/2 | 1 | 2 | 23 | 0% | 0% | - |
-| Manchester | 2 | 4 | 125 | 17% | 10% | 0% |
+| Manchester | 1 | 1 | 5 | 0% | 20% | 0% |
 | none of these | 9 | 31 | 623 | - | 24% | - |
 
 What the windows were called (rows: the bus, columns: the Ear's answer, sure or not):
@@ -82,7 +82,7 @@ What the windows were called (rows: the bus, columns: the Ear's answer, sure or 
 | CAN | 100% |  |  |  |  |  |  |  |
 | JTAG/SWD |  | 33% |  |  |  | 67% |  |  |
 | PS/2 |  | 100% |  |  |  |  |  |  |
-| Manchester | 83% |  |  |  |  |  |  | 17% |
+| Manchester | 100% |  |  |  |  |  |  |  |
 | none of these | 31% | 3% | 2% | 22% |  | 19% |  | 23% |
 
 What a host would act on. It takes a name only when three windows in a row are confident of it (`listen` in host/shruti_host.py), so this is the first such name in each recording. Recordings are short, at most 40 windows here, and many end before there is one.
@@ -96,7 +96,7 @@ What a host would act on. It takes a name only when three windows in a row are c
 | CAN | 6 | 5 | 0 | 1 | 0 of 1 | UART 1 |
 | JTAG/SWD | 1 | 1 | 0 | 0 | 0 of 1 |  |
 | PS/2 | 2 | 2 | 0 | 0 | 0 of 1 |  |
-| Manchester | 4 | 4 | 0 | 0 | 0 of 2 |  |
+| Manchester | 1 | 1 | 0 | 0 | 0 of 1 |  |
 | none of these | 31 | 29 | - | 2 | - | USB-LS 2 |
 
 ## Coverage by speed

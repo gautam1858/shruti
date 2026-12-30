@@ -100,6 +100,15 @@ def test_no_device_is_both_trained_on_and_held_out(files):
     assert not {p for p, _ in held} & {p for p, _ in fit | margin}
 
 
+def test_a_corrected_label_does_not_move_a_trained_device_into_the_held_out_half(files):
+    """The remote control's recordings were read from the wrong signal at first. On the right one
+    they have no window, but the draw is still the one the weights were trained with."""
+    r = real.roles(files)
+    assert r["Manchester", "rc5_remote"] == r["Manchester", "dali"] == real.HELD
+    assert r["Manchester", "em4100_card"] == real.FIT
+    assert {f.device for f in files if f.label == "Manchester" and len(f.X)} == {"dali", "em4100_card"}
+
+
 def test_training_sees_no_held_out_window(files):
     """Windows are followed by value through the training set."""
     n = 200
