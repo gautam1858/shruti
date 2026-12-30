@@ -30,10 +30,10 @@ No silicon, no board and no real device on a wire yet. The Ear and three of the 
 | UART, SPI (modes 0-3), I2C (100 and 400 kHz), both roles | yes | yes | yes | part | yes | no |
 | WS2812, 1-Wire, PS/2, Wiegand | yes | yes | yes | part | yes | no |
 | DShot | yes | yes | yes | part | no decoder | no |
-| JTAG at 5 MHz, SWD at 2.5 MHz, RC-5 | yes | yes | yes | | yes | no |
-| CAN node: receives, sends, gives way (125 kbit/s to 1 Mbit/s; on the RTL 125 and 250) | yes, and 442 recorded frames | no | yes | | yes | no |
-| Low-speed USB device: a mouse that a PC enumerates | yes, and 6,317 recorded packets | no | yes | | yes | no |
-| Manchester receiver | yes, and recordings of a remote, ten RFID cards and a DALI bus | no | yes | | | no |
+| JTAG at 5 MHz, SWD at 2.5 MHz, RC-5 | yes | yes | yes | yes | yes | no |
+| CAN node: receives, sends, gives way (125 kbit/s to 1 Mbit/s; on the RTL 125 and 250) | yes, and 442 recorded frames | no | yes | yes | yes | no |
+| Low-speed USB device: a mouse that a PC enumerates | yes, and 6,317 recorded packets | no | yes | yes | yes | no |
+| Manchester receiver | yes, and recordings of a remote, ten RFID cards and a DALI bus | no | yes | yes | | no |
 | Engines match the reference in every register, every cycle | random programs | 27 properties | yes | part | | no |
 | The Ear matches its reference bit for bit | | arithmetic units | yes | part | | no |
 | The Ear names buses | simulated buses, 225 recordings of 44 real devices | | yes, two of the recordings too | | | no |

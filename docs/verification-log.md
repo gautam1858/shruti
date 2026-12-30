@@ -315,6 +315,7 @@ JTAG, SWD, RC-5, a Manchester receiver, CAN and a low-speed USB device, with the
 Planted bugs, one at a time:
 
 - **RTL bus tests (`test/test_buses.py`):** 13 bugs in the programs: a transmitter that does not give way, stuffed bits left in, no acknowledgement, TDO in the wrong order, SWDIO not let go, a USB receiver that hears its own packets, a line resting high and so on. 12 caught. The 13th samples a Manchester bit an eighth of a half bit after its middle instead of half of one, which makes no difference on clean edges; five tests on the simulator, with a clock a fifth off or late edges, fail on it.
+- **On the routed netlist:** the six bus tests pass there too, at full length, with the netlist of commit e778b41. No timing is simulated there; that is the static timing report's job.
 - **Contract of `rc5_tx.s`:** 6 bugs, all refused, each counterexample confirmed on the simulator.
 - **Measured on the RTL, not chosen:** the 1.88 us of a CAN acknowledgement at 125 kbit/s and the 6.3 bit times of a USB answer are what the tests print, with the host's reading over SPI in them. The first version of the USB host took 8.1, because it waited for the most stuffed bits a byte can have instead of counting them.
 - **A test that passed by luck.** The CAN node ran at 500 kbit/s first, passed alone and failed in the full suite. The model host cannot look at both engines within the 11 us between two frames. It runs at 250 kbit/s now and passes from six start offsets.

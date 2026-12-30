@@ -225,7 +225,7 @@ The Verilog has not changed since commit 733f9ab. These programs came later, as 
 
 ![A USB packet and the chip's answer on the pins of the RTL](usb-answer.svg)
 
-**CAN and USB are split between chip and host.** The engines do what has a deadline in cycles: bit timing, stuffing, arbitration, the end of a packet. The host does what has a deadline in bytes: CRCs, addresses, the decision to answer. Two deadlines cross the SPI link, and both were measured on the RTL:
+**CAN and USB are split between chip and host.** The engines do what has a deadline in cycles: bit timing, stuffing, arbitration, the end of a packet. The host does what has a deadline in bytes: CRCs, addresses, the decision to answer. Two deadlines cross the SPI link. Both were measured on the RTL, and again on the routed netlist, with the same result:
 
 - A CAN frame must be acknowledged within one bit time of its last CRC bit. At 125 kbit/s the host's answer arrives 1.9 us before the last moment. At 250 kbit/s and more it would be late, so the chip then listens and sends while another node acknowledges.
 - A USB device must answer within 6.5 bit times. The chip's answers start after 6.3, if the host needs 0.5 us to check a packet.
