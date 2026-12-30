@@ -40,7 +40,13 @@ A program that uses more than one line, longer words or an input says so with:
         bits: 11                       # one frame per 11-bit word: two bytes, low byte first
         ...
       samples: {pin: B0, k: "0..7", at: "(12*k + 2)*P - 2"}
-                                       # bit k returned to the host is the pad's level then
+                                       # bit k returned to the host is the pad's level then;
+                                       # with bit: "2*k+1", the bit that expression names
+      returns:                         # other bits of the returned word
+        - {bit: "2*k", level: "d[2*k]", k: "0..3"}
+      released:                        # when a pin is in open-drain mode, so that a 1 lets go
+        B2:                            # of the line; in the rest of the interval it is driven
+          - {from: "k*P", to: "(k+1)*P", when: "~d[k]", k: "0..7"}
 
 A frame starts at the first drive of any line with an idle level away from it.
 """
@@ -92,6 +98,8 @@ class Contract:
     fixed: Dict[int, int] = field(default_factory=dict)
     follows: List[int] = field(default_factory=list)
     samples: Optional[Dict[str, Any]] = None
+    returns: List[Dict[str, Any]] = field(default_factory=list)
+    released: Dict[int, List[Dict[str, Any]]] = field(default_factory=dict)
 
     def with_P_range(self, lo: int, hi: int) -> "Contract":
         c = Contract(**{**self.__dict__})
@@ -142,6 +150,8 @@ def load_contract(path) -> Contract:
             fixed={int(k): int(v) for k, v in (a.get("fixed") or {}).items()},
             follows=[_pin(x) for x in a.get("follows") or []],
             samples=samples,
+            returns=list(g.get("returns") or []),
+            released={_pin(k): list(v) for k, v in (g.get("released") or {}).items()},
         )
     except KeyError as e:
         raise ContractError(f"{path}: missing key {e}") from None
