@@ -17,13 +17,13 @@ The chip has four parts:
 | --- | --- | --- |
 | It names a bus before it speaks | I2C right on 94% of windows from real devices it was not trained on, UART 67%, SPI only 27% | recordings of 44 devices (section 4) |
 | It loads only firmware whose timing is proved | 19 contracts, each for all data and every bit period in a range; 16 of them for any number of bytes | a solver, in minutes on a laptop (section 5) |
-| New protocols need no new hardware | ten, written after the RTL was finished, from LEDs to a CAN node and a USB mouse | the RTL, sigrok's decoders, 6,940 frames recorded from real devices (section 6) |
+| New protocols need no new hardware | ten, written after the RTL was finished, from LEDs to a CAN node and a USB mouse | the RTL, sigrok's decoders, and 6,940 frames, packets and card reads recorded from real devices (section 6) |
 | The loop closes | listens to an I2C master, names the bus, loads the proved target and answers the next poll | the RTL, with the host's own code (section 7) |
 | It fits and it is fast enough | 59.6% of 8x4 tiles, 60 MHz with 1.96 ns to spare | the routed layout (section 9) |
 
-To write a protocol of your own, [follow this page](new-protocol.md); it takes about ten minutes. To check the claims, run `make judge`.
+To write a protocol of your own, [follow this page](new-protocol.md); it needs only Python. To check the claims, run `make judge`.
 
-**What to believe.** Nothing here has run on silicon, on an FPGA board or against a real device. The claims come from models, the RTL, formal proofs and the routed netlist, and each says which. Two things have been measured on recordings that other people made of real hardware: how well the Ear names a bus (section 4), and whether five of the receivers read what was on the wire (section 6).
+**What to believe.** Nothing here has run on silicon, on an FPGA board or against a real device. The claims come from models, the RTL, formal proofs and the routed netlist, and each says which. Two things have been measured on recordings that other people made of real hardware: how well the Ear names a bus (section 4), and whether the CAN, USB and Manchester receivers read what was on the wire (section 6).
 
 ## 1. The problem in one picture
 
@@ -277,6 +277,7 @@ In the same test on an SPI bus and on random noise, no engine starts and no pin 
 | Building and measuring | synthesis, timing, datasheets | 6, for example a WS2812 pulse right for the old part and wrong for the current one |
 | Prover | firmware against its contract | 0 in shipped programs |
 | Comparing the prover with random runs | proofs against the simulator | 5 holes in contracts and proofs |
+| Recordings of real devices | receivers against sigrok's decoders | 2: a USB receiver that never gave up, a wrong label in the Ear's test set |
 | RTL against the reference models, every cycle | Event Machines, Ear, Watch | 2 in the Ear, 0 in the engines and Watch |
 | Gate-level simulation of the netlist | the same tests after synthesis | 2, one of them an unreset counter that RTL simulation cannot see |
 | Formal properties of the engine | 27, by induction | 0 |
@@ -290,7 +291,6 @@ A zero may mean that the method is blind. So the prover, the formal properties a
 - **The Ear's divider was off by one.** It divided by the window's length plus one. The result is rounded down, so it was nearly always the same, and every test that looked at the class passed. Two planted bugs in the divider got through the tests as well, so windows were built that sit exactly on the divider's corners. On their first run those found the real bug.
 - **A proof that proved the wrong thing.** The SPI slave's contract said that MISO stays released during a select it ignores. The proof passed. Random selects on the simulator then showed MISO still driven in the first cycle of the next select. Nothing in the proof had looked at that cycle. The I2C target's proofs, written next, were compared with random runs for 246 one-instruction changes of the two programs. Anything that is proved but fails in simulation is a hole, and four more came out.
 - **The counters that woke up unknown.** All tests of the RTL passed. In the simulation of the netlist the Ear's first answer was unknown, because the counters of its multiply stage had no reset. A chip would have started with whatever they held.
-
 - **A wrong label that looked like a result.** The Ear's score on a recorded remote control was poor, and it was published as such. Writing a receiver for the same remote showed why: the recording has two signals, and the score was for the one with the carrier. Correcting the label removed the device, and that nearly made things worse: the draw that decides who is held out then moved an RFID card, which the weights had been trained on, into the test, where it scored 100%. The draw is now pinned to the one that was trained with.
 
 To check the main claims on a fresh clone: `make judge` (proofs, a refused program, protocol tests).
@@ -308,7 +308,7 @@ To check the main claims on a fresh clone: `make judge` (proofs, a refused progr
 
 The design was closed at 50 MHz first (+5.19 ns). The demo board makes 60 MHz, so the limit for moving was fixed before the run: at least +1.0 ns at the slow corner, one attempt. The Verilog did not change, but three things that belong to a clock did: the bit periods, the UART build for 300 baud and the Ear's weights. The weights were the surprise. With those for 50 MHz the Ear named CAN right on 18% of windows instead of 90%, which a script found before the layout was committed to.
 
-**What could still go wrong on silicon.** The pads of this process are not characterised yet; The organisers estimate about 10 ns for the round trip through pads and multiplexer. If they are slower, the host lowers the clock and loads other bit periods and weights. The organisers measured one board's clock at +92 ppm, which matters to none of the protocols here. State is lost when another project is selected, so the host loads everything again.
+**What could still go wrong on silicon.** The pads of this process are not characterised yet; the organisers estimate about 10 ns for the round trip through pads and multiplexer. If they are slower, the host lowers the clock and loads other bit periods and weights. The organisers measured one board's clock at +92 ppm, which matters to none of the protocols here. State is lost when another project is selected, so the host loads everything again.
 
 The same Verilog builds for a Tang Nano 20K FPGA at 60 MHz with open tools (61% of the LUTs, 68 MHz estimated). It has not run on a board.
 
@@ -329,5 +329,5 @@ The same Verilog builds for a Tang Nano 20K FPGA at 60 MHz with open tools (61% 
 
 - **Time as an operand:** NXP eTPU (capture and match channels), XMOS xCORE (timed and timestamped ports), FlexPRET (`delay_until`), TI's PRU for deterministic I/O in general, and the RP2040's PIO, whose size and spirit the Event Machine follows.
 - **Naming a bus:** SCHUTZWERK's PROBoter tells UART, 1-Wire, I2C and SPI apart by rules on a host; patent US12282446 claims telling UART, I2C and SPI apart from signal edges; sigrok guesses bit rates. A search on 24 December 2026 found no other entry and no published programmable I/O engine with a learned classifier on the chip. It covered public repositories and papers, not private entries.
-- **In this competition:** Wirelingo captures on the chip and decodes on the host to clone an I2C target, the nearest thing to the loop in section 7, and has shown many more protocols after its freeze. Escapement proves that its scheduler is never late for any firmware. MarcosAsh's entry refuses unproved firmware in hardware.
+- **In this competition:** Wirelingo captures on the chip and decodes on the host to clone an I2C target, the nearest thing to the loop in section 7, and had also shown protocols added after its freeze when we looked on 24 December. Escapement proves that its scheduler is never late for any firmware. MarcosAsh's entry refuses unproved firmware in hardware.
 - **Tools this stands on:** Yosys, SymbiYosys, Z3, cocotb, Icarus Verilog, LibreLane, the IHP open PDK, sigrok and its public example captures, Apicula and nextpnr.

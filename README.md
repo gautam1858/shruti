@@ -11,7 +11,7 @@ Shruti (Sanskrit: "that which is heard") is an open-source protocol emulator chi
 - **It checks.** Watch triggers when a rule on the bus is broken and keeps the last 16 events with their timestamps.
 - **It can be taught.** Ten protocols were written after the hardware was finished, as text files of at most 32 instructions. WS2812, DShot, Wiegand, PS/2, 1-Wire, JTAG, SWD and RC-5 remotes have a contract and a proof. CAN and low-speed USB are tested but not proved. All run on the RTL, and every bus the Ear can name now has firmware.
 
-**Try a protocol of your own:** [ten minutes, no RTL](docs/new-protocol.md). **Read next:** [the write-up](docs/writeup.md) (how it works, what was found, what does not work), the [instruction set](isa/isa.yaml), the [host interface](docs/host-interface.md), the [verification log](docs/verification-log.md).
+**Try a protocol of your own:** [one page, no RTL, only Python](docs/new-protocol.md). **Read next:** [the write-up](docs/writeup.md) (how it works, what was found, what does not work), the [instruction set](isa/isa.yaml), the [host interface](docs/host-interface.md), the [verification log](docs/verification-log.md).
 
 ## Check it yourself
 
@@ -23,7 +23,7 @@ make judge PYTHON=python                                     # 5 minutes: proofs
 
 ## What is shown, and how
 
-No silicon, no board and no real device on a wire yet. The Ear and five of the receivers have been tried on recordings that others made of real devices.
+No silicon, no board and no real device on a wire yet. The Ear and three of the receiving programs have been tried on recordings that others made of real devices.
 
 | Claim | Models | Proof | RTL | Routed netlist | sigrok decodes it | FPGA board, real device |
 | --- | --- | --- | --- | --- | --- | --- |
