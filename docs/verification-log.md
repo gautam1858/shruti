@@ -299,7 +299,7 @@ Host software (29 Dec): 24 bugs planted one at a time in `host/shruti_host.py` a
 An outside opinion (29 Dec): `test/test_sigrok.py` saves the RTL's pins, one sample a core cycle, as sigrok sessions and has sigrok's decoders read them. They agree with this project's own models on UART, SPI in all four modes (and the flash ID above it), I2C at 100 and 400 kHz, WS2812, 1-Wire, PS/2 and Wiegand. With a bug planted in each of the seven programs all seven tests fail, six by what sigrok reads and 1-Wire, a reset at half length, because the thermometer model does not answer it. Two disagreements were looked into, and both are the decoder's:
 - **PS/2:** it prints a frame at the first clock of the next one and then forgets that clock, so every second frame of a run is misread. The recorded waveform has 11 clocks a frame. The test gives it one frame at a time.
 - **WS2812:** it calls a bit 1 if the line is high for more than half of it, which fits the original parts. `ws2812.s` for current parts holds a 1 high for exactly half, within the datasheet, and the decoder reads 0. The test uses the OLD build.
-sigrok checks what the bits say, not the timing limits; those are the contracts' and the models' job. The tests are skipped where `sigrok-cli` is not installed, which includes the GitHub runs today.
+sigrok checks what the bits say, not the timing limits; those are the contracts' and the models' job. The tests are skipped where `sigrok-cli` is not installed. The test workflow installs it since 31 Dec; the netlist job does not have it.
 
 ### Firmware for the remaining buses (30 Dec)
 

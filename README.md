@@ -97,6 +97,6 @@ cd verify && sby -f em.sby prove # formal properties (needs SymbiYosys)
 python -m ear.evaluate --write   # the Ear's evaluation in ear/REPORT.md (about 20 min)
 ```
 
-GitHub Actions run the tests, the formal properties, the flow to GDS with a signoff check, the precheck, the FPGA build and the datasheet on every push. The sigrok checks run where `sigrok-cli` is installed, which the Actions do not have.
+GitHub Actions run the tests, the formal properties, the flow to GDS with a signoff check, the precheck, the FPGA build and the datasheet on every push. The sigrok checks are part of the tests there; only the netlist job skips them, as it has no `sigrok-cli`.
 
 Licence: Apache-2.0. The recordings in `ear/real.npz` are windows cut from the sigrok project's example captures (`ear/real.yaml` names each file).
