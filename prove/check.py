@@ -458,12 +458,13 @@ class InductionOutcome:
     P_range: Tuple[int, int]
     base: str                                   # "holds" or what failed
     step: str
+    what: str = "all data bytes and arrival times"
 
     def report(self) -> str:
         lo, hi = self.P_range
         if self.proved:
-            return (f"PROVED for any number of frames, P in {lo}..{hi}, all data bytes and "
-                    f"arrival times ({self.seconds:.2f} s): base case and induction step hold")
+            return (f"PROVED for any number of frames, P in {lo}..{hi}, {self.what} "
+                    f"({self.seconds:.2f} s): base case and induction step hold")
         return (f"NOT PROVED for an unbounded number of frames ({self.seconds:.2f} s): "
                 f"base case {self.base}; induction step {self.step}")
 

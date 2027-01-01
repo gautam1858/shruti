@@ -39,9 +39,9 @@ def _builds(program: Path, cpath: Path):
             return prove_unbounded(c, text) if out.proved and c.induction else out
         builds = [(c.defines, full)]
     elif kind == "receiver":
-        from prove.reactive import load_receiver, prove_receiver
+        from prove.reactive import load_receiver, prove_receiver_any
         c = load_receiver(cpath)
-        builds = [({}, lambda: prove_receiver(c, assemble(text, str(program))))]
+        builds = [({}, lambda: prove_receiver_any(c, text))]
     elif kind == "spi_master":
         from prove.spi import load_spi, mode_defines, prove_spi
         c = load_spi(cpath)
