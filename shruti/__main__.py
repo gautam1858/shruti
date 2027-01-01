@@ -117,64 +117,17 @@ def main(argv=None) -> int:
         cpath = Path(a.contract) if a.contract else contract_for(a.program)
         import yaml
         kind = (yaml.safe_load(cpath.read_text()) or {}).get("kind")
-        if kind == "i2c_steps":
-            from prove.i2c_steps import load_steps, prove_steps
-            c = load_steps(cpath)
+        if kind is not None:                          # the same proofs that `load` asks for
+            from .load import Refused, _builds
             print(f"{a.program} against {cpath}:")
-            outs = [prove_steps(c, Path(a.program).read_text(), mode=m.name) for m in c.modes]
-            for out in outs:
-                print(out.report())
+            try:
+                outs = []
+                for _, run in _builds(Path(a.program), cpath)[0]:
+                    outs.append(run())
+                    print(outs[-1].report(), flush=True)
+            except Refused as e:
+                raise ContractError(str(e))
             return 0 if all(out.proved for out in outs) else 1
-        if kind == "spi_slave":
-            from prove.spi_slave import load_slave, prove_slave
-            c = load_slave(cpath)
-            print(f"{a.program} against {cpath}:")
-            ok = True
-            for m in c.modes:
-                out = prove_slave(c, Path(a.program).read_text(), mode=m)
-                print(out.report(), flush=True)
-                ok = ok and out.proved
-            return 0 if ok else 1
-        if kind in ("i2c_target", "i2c_target_read"):
-            if kind == "i2c_target":
-                from prove.i2c_target import load_target as load_k, prove_target as prove_k
-            else:
-                from prove.i2c_target_read import load_read as load_k, prove_read as prove_k
-            print(f"{a.program} against {cpath}:")
-            out = prove_k(load_k(cpath), Path(a.program).read_text())
-            print(out.report())
-            return 0 if out.proved else 1
-        if kind in ("receiver", "spi_master", "i2c_master"):
-            if kind == "receiver":
-                from prove.reactive import load_receiver as load_k, prove_receiver as prove_k
-            elif kind == "spi_master":
-                from prove.spi import load_spi as load_k, prove_spi as prove_k
-            else:
-                from prove.i2c import load_i2c, prove_i2c
-                c = load_i2c(cpath)
-                print(f"{a.program} against {cpath}:")
-                ok = True
-                for m in c.modes:
-                    out = prove_i2c(c, Path(a.program).read_text(), mode=m.name)
-                    print(out.report())
-                    ok = ok and out.proved
-                return 0 if ok else 1
-            print(f"{a.program} against {cpath}:")
-            text = Path(a.program).read_text()
-            if kind == "spi_master":
-                from prove.spi import mode_defines
-                c = load_k(cpath)
-                ok = True
-                for b in c.bursts:
-                    for m in c.modes:
-                        d = mode_defines(m, b) if c.modes != [0] or b else {}
-                        out = prove_k(c, assemble(text, a.program, d), mode=m, burst=b)
-                        print(out.report())
-                        ok = ok and out.proved
-                return 0 if ok else 1
-            out = prove_k(load_k(cpath), assemble(text, a.program))
-            print(out.report())
-            return 0 if out.proved else 1
         c = load_contract(cpath)
         words = assemble(Path(a.program).read_text(), a.program, c.defines)
         out = prove(c, words)
