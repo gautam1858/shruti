@@ -64,7 +64,7 @@ No silicon, no board and no real device on a wire yet. The Ear and three of the 
 - **CAN is named only near the bit rates in its training,** 125, 250, 500 and 1,000 kbit/s; at others the Ear mostly says UART.
 - **Weights belong to one core clock.** Another clock needs `shruti train --mhz`.
 - **One stray pulse can spoil a window,** because times are measured against the shortest one in it.
-- **What the proofs leave out:** the RTL is tied to the instruction set by tests and properties, not by one proof; the two halves of the I2C target are proved apart; the UART receiver, the SPI master and the write-only I2C master are proved for two bytes from reset, all other proofs hold for any number; the PS/2 device is proved while the PC leaves the clock alone; the CAN, USB and Manchester programs are not proved at all.
+- **What the proofs leave out:** the RTL is tied to the instruction set by tests and properties, not by one proof; the two halves of the I2C target are proved apart; the PS/2 device is proved while the PC leaves the clock alone; the CAN, USB and Manchester programs are not proved at all.
 - **CAN and USB share a deadline with the host,** and the SPI link decides. The chip can acknowledge CAN frames at 125 kbit/s; at higher rates another node must. USB answers start 6.3 bit times after a packet with a host that needs 0.5 us to check it; the limit is 6.5.
 - **Not built:** Ethernet and full-speed USB, which are too fast for the engines. The [write-up](docs/writeup.md#6-flexibility-after-the-hardware-was-finished) has the arithmetic.
 - **Watch is at half its planned size:** 2 monitors and 16 entries. The full size would pass 65% utilisation.

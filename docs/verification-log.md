@@ -310,7 +310,7 @@ JTAG, SWD, RC-5, a Manchester receiver, CAN and a low-speed USB device, with the
 - **A receiver that never gave up.** `usb_ls_rx.s` took a line that was already idle when it started for a packet without an end. One recording begins like that; no model had.
 - **An invariant that was not one.** The first loop invariant for `rc5_tx.s` left out that the line may still be at either level half a bit before the end. The prover refused it at once.
 - **An estimate that was wrong.** The write-up said that CAN and low-speed USB do not fit 32 words, because of the CRC. Nobody had tried. The CRC is the host's now.
-- **A gap in what we said, not in what we proved.** Three contracts, for the UART receiver, the SPI master and the write-only I2C master, cover two bytes from reset. The README and the write-up let a reader think that all of them cover any number; both say so now.
+- **A gap in what we said, not in what we proved.** Three contracts, for the UART receiver, the SPI master and the write-only I2C master, cover two bytes from reset. The README and the write-up let a reader think that all of them cover any number; both say so now. (Closed on 31 Dec, below.)
 
 Planted bugs, one at a time:
 
@@ -320,3 +320,14 @@ Planted bugs, one at a time:
 - **Contract of `rc5_tx.s`:** 6 bugs, all refused, each counterexample confirmed on the simulator.
 - **Measured on the RTL, not chosen:** the 1.88 us of a CAN acknowledgement at 125 kbit/s and the 6.3 bit times of a USB answer are what the tests print, with the host's reading over SPI in them. The first version of the USB host took 8.1, because it waited for the most stuffed bits a byte can have instead of counting them.
 - **A test that passed by luck.** The CAN node ran at 500 kbit/s first, passed alone and failed in the full suite. The model host cannot look at both engines within the 11 us between two frames. It runs at 250 kbit/s now and passes from six start offsets.
+
+### Proofs for any number of bytes (31 Dec)
+
+The UART receiver, the SPI master and the write-only I2C master were proved for two bytes from reset. They are now proved for any number, like the other 16 contracts, with the machine code unchanged. The I2C source got one label, for the proof to cut at.
+
+- **What two bytes could not show.** A UART receiver or an SPI master that halts after its third byte passed the old proof; the new one refuses both. So does an I2C master without the pause between a STOP and the next START, since one transaction has no next START. That pause was measured before and is proved now.
+- **Wider limits.** UART edges may be P/5 out of place instead of P/16, and the next start bit may come early by as much. The I2C slave may stretch every clock, up to 35 ms, instead of only the ninth, and may answer late; P goes to 65,535 instead of 2,000.
+- **Planted bugs.** UART: 8, of which 4 are kept as tests. SPI: 5 for single bytes, 5 for bursts and 2 that begin after the second byte. I2C: 11. All refused. A ninth UART change, not clearing the ISR between frames, is accepted and makes no difference, because PUSH clears it.
+- **A refusal is not always a bug.** An SPI master that falls a little further behind after each byte still sends every byte correctly, but does not return to the same state, so it is refused. The report then says "NOT PROVED for any number of bytes" and not "COUNTEREXAMPLE".
+- **Checked from outside the prover.** 400 random UART bytes without a pause, the sender's clock 1.9% fast or slow, all arrive on the simulator. At P = 16 the start bit may be 3 cycles early and not 4, in the proof and on the simulator alike. `i2c_master.s` ran against a slave that stretches, answers and refuses at random: 150 runs, 383 transactions, judged from the two lines alone, none wrong. With a bug planted in the program that check fails too, for each of 5 bugs.
+- **The first figure was wrong.** The contract said "2% off" for the sender's clock. The simulator took it, but 2% over ten bits is more than P/5, so the proof does not cover it. It says 1.9% now.

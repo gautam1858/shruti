@@ -16,7 +16,7 @@ The chip has four parts:
 | | | Shown by |
 | --- | --- | --- |
 | It names a bus before it speaks | I2C right on 94% of windows from real devices it was not trained on, UART 67%, SPI only 27% | recordings of 44 devices (section 4) |
-| It loads only firmware whose timing is proved | 19 contracts, each for all data and every bit period in a range; 16 of them for any number of bytes | a solver, in minutes on a laptop (section 5) |
+| It loads only firmware whose timing is proved | 19 contracts, each for all data, every bit period in a range and any number of bytes | a solver, in minutes on a laptop (section 5) |
 | New protocols need no new hardware | ten, written after the RTL was finished, from LEDs to a CAN node and a USB mouse | the RTL, sigrok's decoders, and 6,940 frames, packets and card reads recorded from real devices (section 6) |
 | The loop closes | listens to an I2C master, names the bus, loads the proved target and answers the next poll | the RTL, with the host's own code (section 7) |
 | It fits and it is fast enough | 59.6% of 8x4 tiles, 60 MHz with 1.96 ns to spare | the routed layout (section 9) |
@@ -195,8 +195,7 @@ B1 got  ___/~~~~~~~~~~~~~~~\_______/~~~~~~~\_______________/~~~~~~~~~~~~
 
 - They are about the instruction set's definition. That the RTL implements it is shown by cycle-exact comparison on random programs and by 27 properties of the engine proved in SymbiYosys, not by one proof from end to end.
 - The I2C target is two programs with a proof each. That the two together make a correct target is an argument on paper, checked by simulation.
-- The PS/2 device is proved while the PC leaves the clock alone; taking the clock is tested. The bus-free time between two I2C transactions is measured, not proved.
-- Three contracts cover two bytes from reset and not any number: the UART receiver, the SPI master and the write-only I2C master. The 19-word I2C master, which also reads, is proved for any sequence of bus steps.
+- The PS/2 device is proved while the PC leaves the clock alone; taking the clock is tested.
 - The CAN, USB and Manchester programs have no contract, and `shruti load` refuses them. The receivers wait for an edge with a time limit, which the prover does not support.
 - A contract can be wrong. Two were (section 8).
 
