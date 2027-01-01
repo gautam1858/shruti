@@ -43,10 +43,10 @@ def _builds(program: Path, cpath: Path):
         c = load_receiver(cpath)
         builds = [({}, lambda: prove_receiver_any(c, text))]
     elif kind == "spi_master":
-        from prove.spi import load_spi, mode_defines, prove_spi
+        from prove.spi import load_spi, mode_defines, prove_spi_any
         c = load_spi(cpath)
-        builds = [(d := mode_defines(m, b), lambda m=m, b=b, d=d: prove_spi(
-            c, assemble(text, str(program), d), mode=m, burst=b)) for b in c.bursts for m in c.modes]
+        builds = [(mode_defines(m, b), lambda m=m, b=b: prove_spi_any(c, text, m, b))
+                  for b in c.bursts for m in c.modes]
     elif kind == "spi_slave":
         from prove.spi_slave import load_slave, prove_slave
         from prove.spi import mode_defines

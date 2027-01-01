@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from asm import assemble
-from prove.spi import load_spi, mode_defines, prove_spi
+from prove.spi import load_spi, mode_defines, prove_spi, prove_spi_any, prove_spi_unbounded
 
 FW = Path(__file__).resolve().parents[2] / "fw"
 SRC = (FW / "spi_master.s").read_text()
@@ -79,3 +79,39 @@ def test_broken_bursts_get_a_counterexample(name):
     out = prove_spi(C, build(mode, SRC.replace(old, new), 1), mode=mode, burst=1)
     assert not out.proved and out.failed, out.report()
     assert out.iss_ok in (None, False)                   # the ISS agrees where it can replay
+
+
+# -- any number of bytes ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("burst", [0, 1])
+@pytest.mark.parametrize("mode", [0, 1, 2, 3])
+def test_any_number_of_bytes_is_proved(mode, burst):
+    out = prove_spi_unbounded(C, mode=mode, burst=burst)
+    assert out.proved and "any number of bytes" in out.report(), out.report()
+
+
+@pytest.mark.parametrize("name,burst", [(n, 0) for n in sorted(BROKEN)] + [(n, 1) for n in sorted(BROKEN_BURST)])
+def test_a_broken_master_is_not_proved_for_any_number(name, burst):
+    mode, old, new = (BROKEN_BURST if burst else BROKEN)[name]
+    out = prove_spi_unbounded(C, SRC.replace(old, new), mode=mode, burst=burst)
+    assert not out.proved and "NOT PROVED for any number of bytes" in out.report()
+
+
+TOP = "        JMP   top\n"
+LATER = {    # nothing is wrong with the first two bytes
+    "stops after three bytes": "        JMP   Y--, top\n        HALT\n",
+    "is slower than the pins": "        SET   Y, 9\nw:      JMP   Y--, w\n" + TOP,
+}
+
+
+@pytest.mark.parametrize("name", sorted(LATER))
+def test_the_state_between_bytes_must_be_the_same_every_time(name):
+    src = SRC.replace(TOP, LATER[name]).replace("top:    PULL", "        SET   Y, 2\ntop:    PULL")
+    assert prove_spi(C, build(0, src), mode=0).proved
+    out = prove_spi_any(C, src, 0)
+    assert not out.proved and any("loop head" in f for f in out.failed), out.report()
+
+
+def test_half_period_of_4_is_not_proved_for_any_number():
+    assert not prove_spi_unbounded(C, P_range=(4, 4), mode=0).proved

@@ -1,12 +1,13 @@
 # Contract for spi_master.s: modes 0-3, MSB first, one byte per chip select or bursts.
 program: spi_master.s
 kind: spi_master
+loop: top                        # for any number of bytes: by induction from here
 modes: [0, 1, 2, 3]              # each proved on the program built with CPOL, CPHA
 burst: [0, 1]                    # and with BURST: CS after each byte is the host's choice
 assume:
   P: {min: 5, max: 65535}          # half the SCK period in cycles, written by the host
   pins: {cs: B0, mosi: B1, miso: B2, sck: B3}
-  tx_fifo: [d0, d1]                # two symbolic bytes with symbolic arrival times
+  tx_fifo: [d0, d1]                # if it is broken: the bytes that show where
   miso: [m0, m1]                   # the bytes the slave shifts back
   slave_delay: {min: 1, max: 2}    # cycles from an edge at the slave's pin to its MISO change
 guarantee:

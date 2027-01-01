@@ -18,8 +18,20 @@ with the level CS takes after it. That level is symbolic too, so one proof cover
 grouping the bytes into selects: after a byte that keeps CS low the slave stays selected and,
 with CPHA = 0, shifts out the next byte's bit 7 on the last trailing edge.
 
+Any number of bytes, by induction over the loop head (`loop:`), prove_spi_unbounded:
+
+  base   from reset, the first byte is right and the loop head is then reached in a state that
+         satisfies the invariant;
+  step   from any such state the next byte is right, leaves the previous one alone, and the loop
+         head is reached in such a state again.
+
+Invariant at the loop head: T is P after the last edge of CS and 2 P after the last of SCK; the
+program is at most 3 P ahead of T and not behind it; any other drive has fired; CS is at the
+level the host asked for; shift directions, X, Y and pin modes are the same every time.
+
     program: spi_master.s
     kind: spi_master
+    loop: top
     assume:
       P: {min: 5, max: 65535}            # half the SCK period
     modes: [0, 1, 2, 3]
@@ -38,14 +50,14 @@ with CPHA = 0, shifts out the next byte's bit 7 on the last trailing edge.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import yaml
 import z3
 
-from asm import assemble
+from asm import Assembler, assemble
 from iss import Sim
 
 from .check import PinTimeline
@@ -67,6 +79,7 @@ class SpiContract:
     never: List[str]
     modes: List[int] = field(default_factory=lambda: [0])
     bursts: List[int] = field(default_factory=lambda: [0])
+    loop: str = ""
 
 
 def load_spi(path) -> SpiContract:
@@ -79,7 +92,7 @@ def load_spi(path) -> SpiContract:
                        {k: _pin(v) for k, v in a["pins"].items()}, list(a["tx_fifo"]),
                        list(a["miso"]), int(a["slave_delay"]["min"]), int(a["slave_delay"]["max"]),
                        list(g.get("never", [])), [int(m) for m in raw.get("modes", [0])],
-                       [int(b) for b in raw.get("burst", [0])])
+                       [int(b) for b in raw.get("burst", [0])], str(raw.get("loop", "")))
 
 
 @dataclass
@@ -92,6 +105,8 @@ class SpiOutcome:
     iss_ok: Optional[bool] = None
     mode: int = 0
     burst: int = 0
+    count: str = ""                        # "any number of bytes, " if by induction
+    head: Optional[dict] = None            # the state at the loop head, if one was asked for
 
     @property
     def name(self) -> str:
@@ -100,11 +115,12 @@ class SpiOutcome:
     def report(self) -> str:
         lo, hi = self.P_range
         if self.proved:
-            return (f"{self.name}: PROVED for P in {lo}..{hi}, all bytes in both "
+            return (f"{self.name}: PROVED for {self.count}P in {lo}..{hi}, all bytes in both "
                     + ("directions, every grouping into selects, " if self.burst else "directions, ")
                     + f"arrival times and slave delays within the contract "
                     f"({self.seconds:.2f} s)")
-        lines = [f"{self.name}: COUNTEREXAMPLE ({self.seconds:.2f} s): {self.model}"]
+        what = f"NOT PROVED for {self.count[:-2]}" if self.count else "COUNTEREXAMPLE"
+        lines = [f"{self.name}: {what} ({self.seconds:.2f} s): {self.model}"]
         lines += [f"  violated: {f}" for f in self.failed]
         if self.iss_ok is not None:
             lines.append(f"  ISS confirms the violation: {not self.iss_ok}")
@@ -116,10 +132,43 @@ def mode_defines(mode: int, burst: int = 0) -> Dict[str, int]:
     return {**d, "BURST": 1} if burst else d
 
 
+def prove_spi_unbounded(c: SpiContract, text: Optional[str] = None, P_range=None,
+                        mode: int = 0, burst: int = 0) -> SpiOutcome:
+    """Any number of bytes. A failure here names the case; prove_spi finds a run that shows it."""
+    asm = Assembler(mode_defines(mode, burst))
+    words = asm.assemble(text if text is not None else c.program.read_text(), str(c.program))
+    if c.loop not in asm.labels:
+        raise ContractError(f"{c.path}: the program has no label {c.loop!r} for `loop:`")
+    one = replace(c, tx=c.tx[:1], miso=c.miso[:1])
+    loop, seconds, head = asm.labels[c.loop], 0.0, None
+    for case in ("base case", "next byte"):
+        out = prove_spi(one, words, P_range, mode, burst, loop, head)
+        seconds += out.seconds
+        out.seconds, out.count, head = seconds, "any number of bytes, ", out.head
+        if not out.proved:
+            out.failed, out.iss_ok = [f"{case}: {f}" for f in out.failed], None
+            return out
+    return out
+
+
+def prove_spi_any(c: SpiContract, text: Optional[str] = None, mode: int = 0, burst: int = 0) -> SpiOutcome:
+    """The proof for any number of bytes, or the best reason why there is none: a run of the
+    contract's bytes from reset, where that shows the fault. Without `loop:`, only that run."""
+    out = prove_spi_unbounded(c, text, None, mode, burst) if c.loop else None
+    if out and out.proved:
+        return out
+    text = text if text is not None else c.program.read_text()
+    run = prove_spi(c, assemble(text, str(c.program), mode_defines(mode, burst)), None, mode, burst)
+    return out if out and run.proved else run
+
+
 def prove_spi(c: SpiContract, words: Optional[List[int]] = None, P_range=None,
-              mode: Optional[int] = None, burst: int = 0) -> SpiOutcome:
+              mode: Optional[int] = None, burst: int = 0, loop: Optional[int] = None,
+              head: Optional[dict] = None) -> SpiOutcome:
     """Prove one mode (default: the contract's first), single bytes or bursts. `words`, if
-    given, must be the program assembled for that mode and build."""
+    given, must be the program assembled for that mode and build. The contract's bytes are sent
+    from reset or, if `head` is given, from a loop head in that state. If `loop` is given the
+    program must come back to it with the invariant intact."""
     t0 = time.perf_counter()
     mode = c.modes[0] if mode is None else mode
     cpol, cpha = mode >> 1, mode & 1
@@ -141,11 +190,19 @@ def prove_spi(c: SpiContract, words: Optional[List[int]] = None, P_range=None,
     mi = [z3.BitVec(n, 8) for n in c.miso]
     pins = c.pins
     assume = [P >= lo, P <= hi, D >= c.d_min, D <= c.d_max]
-    prev = z3.IntVal(0)
+    was_last, init = z3.BoolVal(True), None         # CS was let go before the first byte
+    if head is not None:                            # the loop head, with T = 0
+        now0, was_last = z3.Int("now"), z3.Bool("cs_before") if burst else was_last
+        assume += [now0 >= -3 * P, now0 <= 0]
+        init = dict(pc=loop, now=now0, T=z3.IntVal(0), concrete=head, osr=z3.BitVec("old_osr", 16),
+                    isr=[z3.Bool(f"old_isr_{i}") for i in range(16)],
+                    slots=[(-2 * P, pins["sck"], idle), (-P, pins["cs"], was_last)])
+    prev = z3.IntVal(0) if head is None else tx[0].arrival
     for b in tx:
         assume.append(b.arrival >= prev)
         prev = b.arrival
-    res = SymExec(words, P, tx, deferred=[pins["miso"]]).run()
+    res = SymExec(words, P, tx, deferred=[pins["miso"]], init=init,
+                  stop_at=None if loop is None else (loop, 2)).run()
     n = len(c.tx)
     ev = {k: [e for e in res.events if e.pin == p] for k, p in pins.items() if k != "miso"}
     fail = lambda why: SpiOutcome(False, time.perf_counter() - t0, (lo, hi), [why], mode=mode, burst=burst)
@@ -160,8 +217,29 @@ def prove_spi(c: SpiContract, words: Optional[List[int]] = None, P_range=None,
     checks: List[Tuple[str, z3.BoolRef]] = []
     for ob in res.obligations:
         checks.append((f"{ob.name} (word {ob.pc})", ob.cond))
+    if loop is not None:
+        T, now, own = res.final["T"], res.final["now"], [ev["cs"][-1], ev["sck"][-1]]
+        checks += [
+            ("CS and SCK keep their levels until the byte starts, CS high for at least P",
+             z3.And(tl["cs"].holds_on(t("cs", 0), t("cs", 1), was_last), t("cs", 1) >= t("cs", 0),
+                    tl["sck"].holds_on(t("sck", 0), t("cs", 1), idle),
+                    z3.BoolVal(True) if head is None else z3.Implies(was_last, t("cs", 1) >= t("cs", 0) + P))),
+            ("MOSI is left alone until the previous byte is over", t("mosi", 0) >= t("cs", 0)),
+            (f"the loop head is reached again ({res.reason})", z3.BoolVal(res.reason == "stop_at")),
+            ("loop head: T is P after the last CS edge and 2 P after the last SCK edge",
+             z3.And(T == own[0].time + P, T == own[1].time + 2 * P)),
+            ("loop head: at most 3 P ahead of T", z3.And(now <= T, now >= T - 3 * P)),
+            ("loop head: every other drive has fired",
+             z3.And(*[e.time <= now for e in res.events if not any(e is x for x in own)])),
+            ("loop head: CS at the level asked for", own[0].level == last[-1]),
+            ("loop head: shift state, X, Y and pin modes as before",
+             z3.BoolVal(head is None or head == res.final["concrete"]))]
     # the slave's MISO waveform, from the program's own CS and SCK events
     mtimes, mlevels = [], []
+    if head is not None:           # still selected, it holds a bit; which one depends on CPHA
+        mtimes.append(t("sck", 0) + D)
+        mlevels.append(z3.If(was_last, z3.BoolVal(True),
+                             z3.Extract(7, 7, mi[0]) == 1 if cpha == 0 else z3.Bool("old_miso")))
     for k in range(n):
         cs_fall, cs_rise = t("cs", 1 + 2 * k), t("cs", 2 + 2 * k)
         if cpha == 0:          # bit 7 at CS falling, later bits after trailing edges
@@ -225,7 +303,8 @@ def prove_spi(c: SpiContract, words: Optional[List[int]] = None, P_range=None,
     r = s.check()
     secs = time.perf_counter() - t0
     if r == z3.unsat:
-        return SpiOutcome(True, secs, (lo, hi), mode=mode, burst=burst)
+        return SpiOutcome(True, secs, (lo, hi), mode=mode, burst=burst,
+                          head=res.final["concrete"] if loop is not None else None)
     m = s.model()
     val = lambda x: m.eval(x, model_completion=True).as_long()
     model = {"P": val(P), "D": val(D), "tx": [val(b.data) for b in tx],
@@ -235,7 +314,7 @@ def prove_spi(c: SpiContract, words: Optional[List[int]] = None, P_range=None,
     model["sent"] = [val(d) for d in data]
     model["deselect"] = [z3.is_true(m.eval(x, model_completion=True)) for x in last]
     out = SpiOutcome(False, secs, (lo, hi), failed, model, mode=mode, burst=burst)
-    out.iss_ok = _replay(c, words, model, mode)
+    out.iss_ok = _replay(c, words, model, mode) if head is None else None
     return out
 
 
