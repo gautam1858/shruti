@@ -62,7 +62,8 @@ def _builds(program: Path, cpath: Path):
         builds = [({}, lambda: prove_read(c, text))]
     elif kind in ("i2c_master", "i2c_steps"):
         if kind == "i2c_master":
-            from prove.i2c import load_i2c as load_k, prove_i2c as prove_k
+            from prove.i2c import load_i2c as load_k
+            from prove.i2c_clocks import prove_i2c_any as prove_k
         else:
             from prove.i2c_steps import load_steps as load_k, prove_steps as prove_k
         c = load_k(cpath)

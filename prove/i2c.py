@@ -1,4 +1,5 @@
-"""I2C master contracts (kind: i2c_master): one write transaction, START to STOP.
+"""I2C master contracts (kind: i2c_master): one write transaction, START to STOP. For any number
+of bytes and transactions see prove/i2c_clocks.py; this one finds a run that shows a fault.
 
 Both lines are open-drain, so each pad is the wired-AND of the program's own drives and a
 symbolic slave. The slave pulls SDA low for the ACK of byte k (if ack_k) from D after the
@@ -25,11 +26,11 @@ delay and the half period all symbolic:
       - {name: standard, defines: {FAST: 0}, high: P}
       - {name: fast, defines: {FAST: 1}, high: P/2}
     assume:
-      P: {min: 65, max: 2000}
+      P: {min: 65, max: 65535}
       pins: {scl: B6, sda: B7}
       cfg: {OUT_MSB: 1, OUT_N: 7}
       bytes: [d0, d1]                    # queued together
-      stretch: {max: 1000}               # cycles the slave may hold SCL after each ACK
+      stretch: {max: 2100000}            # cycles the slave may hold SCL after each ACK
       slave_delay: {min: 1, max: 2}
 """
 
@@ -80,6 +81,8 @@ class I2cContract:
     d_max: int
     loop: str
     modes: List[I2cMode] = field(default_factory=lambda: [I2cMode("standard", {}, "P")])
+    cuts: Dict[str, str] = field(default_factory=dict)      # for prove/i2c_clocks.py
+    setup: int = 0
 
 
 def load_i2c(path) -> I2cContract:
@@ -91,7 +94,8 @@ def load_i2c(path) -> I2cContract:
     c = I2cContract(path, path.parent / raw["program"], int(a["P"]["min"]), int(a["P"]["max"]),
                     _pin(a["pins"]["scl"]), _pin(a["pins"]["sda"]), dict(a.get("cfg") or {}),
                     list(a["bytes"]), int(a["stretch"]["max"]), int(a["slave_delay"]["min"]),
-                    int(a["slave_delay"]["max"]), raw.get("loop", "top"))
+                    int(a["slave_delay"]["max"]), raw.get("loop", "top"),
+                    cuts=dict(raw.get("cuts") or {}), setup=int(a.get("setup", 0)))
     if "modes" in raw:
         c.modes = []
         for m in raw["modes"]:
@@ -184,14 +188,16 @@ class I2cOutcome:
     failed: List[str] = field(default_factory=list)
     model: Optional[dict] = None
     mode: str = "standard"
+    count: str = ""                               # "any number of ..., " if by induction
 
     def report(self) -> str:
         lo, hi = self.P_range
         if self.proved:
-            return (f"{self.mode} mode: PROVED for P in {lo}..{hi}, all bytes, every ACK/NACK "
+            return (f"{self.mode} mode: PROVED for {self.count}P in {lo}..{hi}, all bytes, every ACK/NACK "
                     f"pattern, clock stretching and slave delays within the contract "
-                    f"({self.paths} paths, {self.seconds:.1f} s)")
-        lines = [f"{self.mode} mode: COUNTEREXAMPLE ({self.seconds:.1f} s): {self.model}"]
+                    f"({self.paths} {'states' if self.count else 'paths'}, {self.seconds:.1f} s)")
+        what = f"NOT PROVED for {self.count[:-2]}" if self.count else "COUNTEREXAMPLE"
+        lines = [f"{self.mode} mode: {what} ({self.seconds:.1f} s): {self.model}"]
         lines += [f"  violated: {f}" for f in self.failed]
         return "\n".join(lines)
 

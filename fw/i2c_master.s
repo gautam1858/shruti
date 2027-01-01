@@ -50,7 +50,7 @@ bit:    ADDT  THIGH              ; START hold, or SCL high since seen rising
         OUT   scl, 1 @T+0        ; release SCL
         WAIT  scl, rise          ; clock stretching: T := SCL seen rising
         JMP   !OSRE, bit
-        ADDT  THIGH              ; ACK clock
+ack:    ADDT  THIGH              ; ACK clock
         OUT   scl, 0 @T+0
         OUT   sda, 1 @T+8        ; release SDA for the slave
         ADDT  P
